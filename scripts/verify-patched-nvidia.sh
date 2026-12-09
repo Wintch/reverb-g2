@@ -6,8 +6,11 @@
 #   ./scripts/verify-patched-nvidia.sh [path/to/nvidia-modeset.ko[.xz|.zst]]
 #
 # Exit status: 0 = patched (and loaded / in the initrd where that could be checked),
-#              1 = stock/unpatched, or the loaded module / initrd is not the on-disk one,
-#              2 = could not tell.
+#              1 = stock/unpatched, or the initrd copy is not the on-disk module,
+#              2 = could not tell,
+#              3 = the module on disk (and the initrd) are patched, but the LOADED module is a
+#                  different build, so it needs a reboot (or reload) before anything is running
+#                  it. The loaded code cannot be read, so this does not claim it is patched.
 #
 # Why not 'modinfo srcversion' for nvidia-modeset: it hashes only the thin kernel-open glue, so
 # it was IDENTICAL for the stock and the patched build of 595.112.07 (checked 2026-12-09). The
@@ -33,6 +36,7 @@ TMPBASE="${TMPDIR:-/tmp}"
 W="$(mktemp -d "$TMPBASE/verify-nv.XXXXXX")" || { echo "cannot create a temp dir in $TMPBASE" >&2; exit 2; }
 trap 'rm -rf "$W"' EXIT
 rc=0
+stale=0   # set when the loaded module differs from the on-disk one (needs a reboot)
 
 for t in objdump readelf; do
 	command -v "$t" >/dev/null 2>&1 || { echo "!! '$t' not found (apt install binutils)"; exit 2; }
@@ -89,7 +93,7 @@ if [ -r /sys/module/nvidia_modeset/notes/.note.gnu.build-id ]; then
 		echo "  OK: the running module IS this file"
 	else
 		echo "  !! the running module is NOT the on-disk file (not rebooted yet, or an older module is still loaded)"
-		[ "$rc" = 0 ] && rc=1
+		stale=1
 	fi
 elif [ -d /sys/module/nvidia_modeset ]; then
 	echo "  (cannot read /sys/module/nvidia_modeset/notes/.note.gnu.build-id as this user; re-run as root)"
@@ -111,7 +115,7 @@ if [ -r /sys/module/nvidia_drm/srcversion ] && [ -n "$DRMKO" ] && [ -f "$DRMKO" 
 		echo "  OK: the loaded nvidia-drm is the installed one"
 	else
 		echo "  !! the loaded nvidia-drm differs from the installed one (not rebooted yet?)"
-		[ "$rc" = 0 ] && rc=1
+		stale=1
 	fi
 else
 	echo "  (nvidia_drm not loaded, or its module file not found; skipping)"
@@ -142,9 +146,11 @@ if [ -e "$INITRD" ] && command -v unmkinitramfs >/dev/null 2>&1; then
 fi
 
 echo
+if [ "$rc" = 0 ] && [ "$stale" = 1 ]; then rc=3; fi
 case $rc in
 	0) echo "RESULT: patched module on disk, loaded and in the initrd (where checkable). This is not a 90 Hz verification: look into the headset." ;;
-	1) echo "RESULT: NOT (fully) patched" ;;
+	1) echo "RESULT: NOT patched, or the initrd copy differs from the on-disk module" ;;
+	3) echo "RESULT: patched on disk (and in the initrd), but the loaded module is an older build: REBOOT to load it. Until then what runs is not checked by this script." ;;
 	*) echo "RESULT: inconclusive" ;;
 esac
 exit $rc

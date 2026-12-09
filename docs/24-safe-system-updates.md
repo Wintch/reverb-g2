@@ -76,6 +76,7 @@ it builds first and installs only if the build log shows all four patches applie
 ./scripts/install-patched-nvidia.sh --check   # every non-mutating step, no root
 sudo ./scripts/install-patched-nvidia.sh
 ./scripts/verify-patched-nvidia.sh     # does the module on disk / in the initrd / loaded carry 0004 (no headset)
+                                       # exit 3 = patched on disk and in the initrd, reboot to load it
 ```
 
 then reboot and finish with the physical check (`scripts/verify-bpc.sh` and a human looking
