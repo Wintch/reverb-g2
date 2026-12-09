@@ -254,6 +254,14 @@ missing was re-testing the EDID's native mode without an override after the patc
 - The NVIDIA bug (internal 5923212) was acknowledged and reproduced by NVIDIA, and fails the same
   way on Turing, Ampere and Blackwell across 590.x-610.x; the working fix here is the open-module
   bpc patch (`docs/13-bug-6bpc.md`, `docs/19`).
+- **A third-party report that Pascal on the closed 580 driver needs no patch** (one machine: TITAN Xp,
+  closed 580.178.04, SteamVR with the Oasis driver, December 2026; a public notes repo, not
+  reproduced here). It says SteamVR offers `4320x2160` at 90 Hz and recommends it, and that an
+  OpenXR app measured 90 headset fps. Treat it as a lead, not a result: the evidence quoted is the
+  mode list and an fps counter, which this project showed to be compatible with a dark panel, no
+  one is reported to have looked at the panel, and the path (SteamVR plus Oasis, closed module)
+  differs from ours (Monado, open module). If it holds, it would mean the 6-bpc clamp is specific
+  to the open modules' path, which we cannot test without a Pascal card.
 
 ### CAUTION: Project-VR is NOT a verified positive case
 
