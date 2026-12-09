@@ -192,3 +192,70 @@ devices default to off or preserve upstream behaviour.
 > Complementary to !2802 (IPC-client mode), which solves the same environment the other way
 > and is the better long-term answer; this is a two-line change that makes today's
 > in-process driver deployable.
+
+---
+
+## Status 2026-12-09: drift against upstream `main`, local rebases (nothing pushed)
+
+Read-only survey plus local rebases. **Nothing was pushed, posted or commented upstream.**
+Review discussion on the MR pages stays the source of truth.
+
+**Upstream.** `main` was `07c0fe1c9` (2026-12-07), 203 commits since 2026-11-02
+(`git rev-list --count --since='2026-11-02 00:00 -0800' refs/remotes/up/main` in the local
+clone). Our open MRs are the same five: !2967, !2968, !2969, !3004, !3020, with no reviewer
+activity on any of them since 2026-10-31. Closed upstream since the last status: !2535
+(hidapi) and !3038. The pin `735e29e4e` (committed 2026-08-03) is 548 commits behind `main`.
+
+**Merge status against `main`** (`git merge-tree --write-tree refs/remotes/up/main
+refs/remotes/mrx/<MR>`, text-level, conflict hunks counted in `wmr_hmd.c`):
+
+| MR | Result | Cause |
+|---|---|---|
+| !2968 | merges cleanly | |
+| !3020 | merges cleanly | |
+| !2967 | 1 conflict hunk | `wmr_hmd.c`: upstream `e440845cb` moved `os_hid` into `aux_hid` and renamed `os_hid_*` to `h_hid_*` (authored 2026-11-05) |
+| !2969 | 2 conflict hunks | `wmr_hmd.c`: upstream `e3346ae5c` (authored 2026-10-23) made `slam_enabled` / `hand_enabled` `const`; the MR appends `&& cams_enabled` to those lines |
+| !3004 | 7 conflict hunks | `wmr_hmd.c`, same `e440845cb`; it also needs a mechanical `os_hid_*` to `h_hid_*` port (`os_hid_open_hidraw`, `os_hid_destroy`, `os_hid_get_feature`, `struct os_hid_device`) that git does not flag as a conflict |
+
+**Local rebases** (branches in the main system's Monado clone, built on iashur, not pushed):
+`rebase-2967-20261209`, `rebase-2969-20261209` and `rebase-3004-stacked-20261209` (the five
+commits !3004 shares with !2967 keep the same SHAs as in !2967's rebase). Each diff is
+clang-format-19 clean. Build and `ctest` on iashur, 0 warnings in each: !2967 and !3004 built 724/724 steps and passed
+35/35 tests, with Ceres disabled (the known Ceres/glog configure problem); !2969 built 755 steps
+and passed 36/36, configured with default options plus a libunwind path override. **None of this ran on hardware**: the rebuilt
+WMR code paths are untested on a headset, and the hand-tracking branch was not compiled in the
+!2969 build. The tests ran on the unstacked !3004 rebase (`rebase-3004-20261209`); the stacked
+branch has an identical tree (same `git rev-parse <branch>^{tree}`).
+
+**Lab patch series** (`patches/monado`, 76 patches; `scripts/check-series-apply.sh`): on its pin
+`735e29e4e` it applies 74 clean + 2 by 3-way merge, none skipped. On current `main` it applies
+23 clean + 3 by 3-way merge = 26 of 76, 50 skipped. Failures cascade, because patches are applied
+cumulatively, which inflates that number; a per-patch heuristic (patch context lines against
+lines upstream changed; a rough estimate, not re-run) says about 37 of 76 touch upstream-changed lines. Moving the lab base to
+`main` is therefore a real rebase of roughly half the series (WMR driver, SLAM tracker and
+constellation patches), not a pin bump. For reference, iashur's lab Monado base `a6d31c6c1` was
+committed 2026-09-11; the series does not apply cleanly there either (44 clean + 4 by 3-way, 28
+skipped).
+
+**Controller freeze lead.** Upstream has no WMR constellation integration (only `rift` and
+`pssense` use `t_constellation_tracker_get_tracked_pose`). !3145 (`155b92da0`, 2026-12-08,
+"Properly set relation flags when dead reckoning") stops flagging dead-reckoned positions
+TRACKED after 0.5 s and VALID after 5 s since the last solve, which only partly addresses a
+stale pose flagged TRACKED: its own commit message admits a kludge in `m_space.cpp` that
+re-sets the position VALID. Whether it changes our freeze is **unverified**; only a live repro
+on a build with it can tell.
+
+**AI-contribution policy (facts only).** !3066 (now titled "Add More Machine Learning Policy Clauses") is the stricter text: open, and its
+title is still prefixed `Draft:` on the MR page on 2026-12-09; the base policy, titled "Add
+Generative Machine Learning Policy", was split out into !3116 on 2026-11-17. !3116 is a minimal disclosure policy, open, head `0796284d6` (2026-12-05): it requires an
+`Assisted-by: TOOL_NAME:MODEL_VERSION` trailer on commits partly drafted with generative AI and
+a human who vouches for every line; it does not mention `Co-authored-by`. A maintainer's remark in the
+!3066 thread (2026-11-18; paraphrased, not re-read verbatim when this was written, the notes
+need an authenticated API call) gives the status quo as: AI-assisted MRs are acceptable if the
+changes are good. The commits of our five MRs carry only `Signed-off-by`. Not an
+instruction to post anything.
+
+**LVRA wiki (2026-12-01).** It reports the NVIDIA `wait_semaphore ... timed out > 100ms`
+warning fixed by `__GL_SHADER_DISK_CACHE=0` and by clearing `~/.cache/nvidia/GLCache`. As reported by the
+wiki, not reproduced here: testing it needs the headset. A count of `wait_semaphore` lines in
+141 recent session logs kept on the rig found none (local logs, not part of this repo).
