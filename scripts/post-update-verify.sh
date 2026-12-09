@@ -38,9 +38,18 @@ fi
 
 echo
 echo "=== 3/5: all 4 patches applied cleanly in the FRESH build log? ==="
-LOG=$(find /var/lib/dkms/nvidia -path "*$CURRENT*" -iname "make.log" 2>/dev/null | sort | tail -1)
+# The version that is installed now, and the log of ITS build for the running kernel:
+# /var/lib/dkms/nvidia can hold logs of other versions, and 'sort | tail -1' picks the
+# lexicographically last one ('595.71.05' sorts after '595.112.07').
+NV_VER=$(dpkg-query -W -f='${Version}' nvidia-kernel-open-dkms 2>/dev/null | sed 's/^[0-9]*://; s/-[^-]*$//')
+NV_RUN=$(sed -n 's/^NVRM version:.*[[:space:]]\([0-9][0-9]*\.[0-9][0-9.]*\)[[:space:]][[:space:]]*Release Build.*/\1/p' /proc/driver/nvidia/version 2>/dev/null | head -1)
+if [ "$NV_VER" != "$NV_RUN" ]; then
+    echo "  !! installed driver (${NV_VER:-none}) is not the running one (${NV_RUN:-none}): reboot, or the module did not load."
+    FAIL=1
+fi
+LOG=$(ls "/var/lib/dkms/nvidia/${NV_VER:-__none__}/$CURRENT"/*/log/make.log 2>/dev/null | head -1)
 if [ -z "$LOG" ]; then
-    echo "  !! No build log found for $CURRENT."
+    echo "  !! No build log found for nvidia/${NV_VER:-?} on $CURRENT."
     FAIL=1
 else
     echo "  log: $LOG"
@@ -69,6 +78,21 @@ else
         echo "     $LOG"
         FAIL=1
     fi
+fi
+
+echo
+echo "=== 3b/5: nvidia-patch-guard.sh + is the LOADED nvidia-modeset the patched file? (no headset needed) ==="
+if [ -f "$HERE/nvidia-patch-guard.sh" ]; then
+    bash "$HERE/nvidia-patch-guard.sh" || FAIL=1
+else
+    echo "  !! scripts/nvidia-patch-guard.sh not found."
+    FAIL=1
+fi
+if [ -f "$HERE/verify-patched-nvidia.sh" ]; then
+    bash "$HERE/verify-patched-nvidia.sh" || FAIL=1
+else
+    echo "  !! scripts/verify-patched-nvidia.sh not found."
+    FAIL=1
 fi
 
 echo

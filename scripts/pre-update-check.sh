@@ -6,6 +6,7 @@
 #   ./scripts/pre-update-check.sh
 
 set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 echo "=== current kernel ==="
 uname -r
@@ -17,11 +18,42 @@ DKMS_BIN="/usr/sbin/dkms"
 [ -x "$DKMS_BIN" ] || DKMS_BIN="dkms"
 "$DKMS_BIN" status 2>&1 | sed 's/^/  /'
 
+# The driver that is installed NOW, not whatever else is under /var/lib/dkms/nvidia. A pinned
+# driver never shows up in 'apt list --upgradable' (see the end of this script): it changes
+# through an explicit 'apt install nvidia-driver-pinning-<ver>', which unpacks a fresh stock
+# dkms.conf without the PATCH[] lines. That is how the patches were lost on 2026-11-18.
+NV_VER=$(dpkg-query -W -f='${Version}' nvidia-kernel-open-dkms 2>/dev/null | sed 's/^[0-9]*://; s/-[^-]*$//')
+NV_RUN=$(sed -n 's/^NVRM version:.*[[:space:]]\([0-9][0-9]*\.[0-9][0-9.]*\)[[:space:]][[:space:]]*Release Build.*/\1/p' /proc/driver/nvidia/version 2>/dev/null | head -1)
+
+echo
+echo "=== driver version: installed package vs running module ==="
+echo "  installed: ${NV_VER:-none}    running: ${NV_RUN:-none}"
+if [ -n "$NV_VER" ] && [ -n "$NV_RUN" ] && [ "$NV_VER" != "$NV_RUN" ]; then
+    echo "  !! the installed driver differs from the running one (installed but not rebooted yet?)."
+fi
+
+echo
+echo "=== nvidia-patch-guard.sh: PATCH[] lines in dkms.conf + build logs of the installed version ==="
+if [ -f "$HERE/nvidia-patch-guard.sh" ]; then
+    bash "$HERE/nvidia-patch-guard.sh" 2>&1 | sed 's/^/  /'
+    case ${PIPESTATUS[0]} in
+        0) ;;
+        1) echo "  !! patches are missing: fix with 'sudo scripts/install-patched-nvidia.sh' before relying on this machine." ;;
+        *) echo "  !! the guard could not tell (see above)." ;;
+    esac
+else
+    echo "  (scripts/nvidia-patch-guard.sh not present; skipped)"
+fi
+
 echo
 echo "=== are all 4 patches applied in the CURRENT build log? ==="
-LOG=$(find /var/lib/dkms/nvidia -iname "make.log" 2>/dev/null | sort | tail -1)
+# Only the build of the installed version for the RUNNING kernel. The old
+# 'find /var/lib/dkms/nvidia -iname make.log | sort | tail -1' picked the lexicographically last
+# log of ANY version and kernel ('595.71.05' sorts after '595.112.07', '6.12.9' after '6.12.111'),
+# so it could report the log of a driver that is no longer installed.
+LOG=$(ls "/var/lib/dkms/nvidia/${NV_VER:-__none__}/$(uname -r)"/*/log/make.log 2>/dev/null | head -1)
 if [ -z "$LOG" ]; then
-    echo "  !! No DKMS build log found at all -- can't confirm patch state."
+    echo "  !! No DKMS build log for nvidia/${NV_VER:-?} on $(uname -r) -- can't confirm patch state."
 else
     echo "  log: $LOG"
     OK=1
@@ -94,3 +126,7 @@ else
         echo "  None of this touches the kernel or NVIDIA/EGL -- routine, safe to upgrade anytime."
     fi
 fi
+echo
+echo "  NOTE: a pinned NVIDIA driver (/etc/apt/preferences.d/nvidia-driver-pin) never shows up above:"
+echo "  a new one arrives through an explicit 'apt install nvidia-driver-pinning-<ver>'. After one of"
+echo "  those, run scripts/post-update-verify.sh and expect scripts/install-patched-nvidia.sh to be needed."

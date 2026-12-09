@@ -20,14 +20,27 @@ head -1 /proc/driver/nvidia/version | sed 's/^/  /'
 
 echo
 echo "=== is the patch applied? ==="
-if grep -q "digital.bpc != 0" /usr/src/nvidia-*/src/nvidia-modeset/src/nvkms-dpy.c 2>/dev/null; then
-    echo "  YES, edited directly in the source tree (lines 3456-3457 of nvkms-dpy.c)"
-elif grep -q "0004-nvkms-do-not-clamp-to-6bpc" /usr/src/nvidia-*/dkms.conf 2>/dev/null; then
+# Look only at the DKMS tree of the driver version that is installed (falling back to the one that
+# is running). A glob over /usr/src/nvidia-* would accept a patched leftover tree of ANOTHER
+# version as proof (docs/153).
+NV_VER="$(dpkg-query -W -f='${Version}' nvidia-kernel-open-dkms 2>/dev/null | sed 's/^[0-9]*://; s/-[^-]*$//')"
+[ -n "$NV_VER" ] || NV_VER="$(sed -n 's/^NVRM version:.*[[:space:]]\([0-9][0-9]*\.[0-9][0-9.]*\)[[:space:]][[:space:]]*Release Build.*/\1/p' /proc/driver/nvidia/version 2>/dev/null | head -1)"
+NV_SRC="/usr/src/nvidia-$NV_VER"
+if [ -z "$NV_VER" ] || [ ! -f "$NV_SRC/dkms.conf" ]; then
+    echo "  !! cannot find the DKMS tree of the installed NVIDIA driver (version '${NV_VER:-unknown}')."
+    exit 1
+fi
+echo "  checking $NV_SRC"
+if grep -q "digital.bpc != 0" "$NV_SRC/src/nvidia-modeset/src/nvkms-dpy.c" 2>/dev/null; then
+    echo "  YES, edited directly in the source tree (the 'bpc != 0' guard of nvkms-dpy.c)"
+elif grep -q "0004-nvkms-do-not-clamp-to-6bpc" "$NV_SRC/dkms.conf" 2>/dev/null; then
     echo "  YES, via PATCH[] in dkms.conf (the source tree is kept clean on purpose -"
     echo "  DKMS applies it to a copy at build time, see docs/13-bug-6bpc.md)"
+    echo "  (this only proves the build is CONFIGURED to apply it: scripts/verify-patched-nvidia.sh"
+    echo "  checks the module that is actually installed and loaded)"
 else
     echo "  !! NO -- the patch is not present through any path. Run"
-    echo "  bootstrap-lab.sh patch-nv first."
+    echo "  scripts/install-patched-nvidia.sh (or bootstrap-lab.sh patch-nv) first."
     exit 1
 fi
 

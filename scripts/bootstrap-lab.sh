@@ -25,7 +25,21 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"   # reverb-g2/
-NVIDIA_VER="595.71.05"
+# NVIDIA_VER is the driver the 'nvidia' step INSTALLS on a fresh lab machine (and the one the
+# "foreign driver" guard below compares against): the default, or NVIDIA_VER=... from the
+# environment. 'patch-nv' does NOT use it blindly: it patches the DKMS tree of the driver that is
+# INSTALLED (detect_nv_ver), so a driver bump (595.71.05 -> 595.112.07 on 2026-11-18) cannot leave
+# it pointing at a directory that no longer holds the driver.
+NVIDIA_VER_ENV="${NVIDIA_VER:-}"
+NVIDIA_VER="${NVIDIA_VER:-595.71.05}"
+
+# Version of the NVIDIA DKMS driver that is installed now ("" when none is).
+detect_nv_ver() {
+	local raw
+	raw="$(dpkg-query -W -f='${db:Status-Abbrev}|${Version}' nvidia-kernel-open-dkms 2>/dev/null || true)"
+	[ "${raw%%|*}" = "ii " ] || return 0
+	printf '%s\n' "${raw#*|}" | sed 's/^[0-9]*://; s/-[^-]*$//'
+}
 
 # --- Who am I and how do I escalate --------------------------------------------------------
 if [ "$(id -u)" = "0" ]; then
@@ -300,8 +314,14 @@ do_build() {
 
 # --- Step: NVIDIA patches via DKMS ---------------------------------------------------------
 do_patch_nv() {
-	local SRC="/usr/src/nvidia-$NVIDIA_VER"
-	[ -d "$SRC" ] || { echo "$SRC does not exist. Did you install the driver? ($0 nvidia)" >&2; exit 1; }
+	# Precedence: PATCH_NV_VER, an explicit NVIDIA_VER from the environment, the installed
+	# package, and only then the script default (nothing installed: the checks below fail).
+	local VER="${PATCH_NV_VER:-${NVIDIA_VER_ENV:-$(detect_nv_ver)}}"
+	VER="${VER:-$NVIDIA_VER}"
+	local SRC="/usr/src/nvidia-$VER"
+	# A leftover directory of a removed driver can hold only a patches/ folder: require dkms.conf.
+	[ -f "$SRC/dkms.conf" ] || { echo "$SRC/dkms.conf does not exist. Did you install the driver? ($0 nvidia)" >&2; exit 1; }
+	echo "### Patching NVIDIA $VER ($SRC)"
 
 	echo "### Project-VR patches on NVIDIA's DKMS tree"
 	$SUDO mkdir -p "$SRC/patches" || exit 1
@@ -338,16 +358,23 @@ do_patch_nv() {
 
 	# Build first and install over the old module: a failed build then leaves the
 	# working module in place instead of a box with no nvidia module.
-	$SUDO dkms build "nvidia/$NVIDIA_VER" -k "$(uname -r)" --force || {
+	$SUDO dkms build "nvidia/$VER" -k "$(uname -r)" --force || {
 		echo "dkms build failed; the previously installed module was left in place." >&2
 		exit 1
 	}
-	$SUDO dkms install "nvidia/$NVIDIA_VER" -k "$(uname -r)" --force || exit 1
+	$SUDO dkms install "nvidia/$VER" -k "$(uname -r)" --force || exit 1
+	# nvidia, nvidia_modeset and nvidia_drm are listed in /etc/initramfs-tools/modules on the lab
+	# machines: the initrd then carries its own copy and would load the stale module at boot.
+	if grep -qs nvidia /etc/initramfs-tools/modules && command -v update-initramfs >/dev/null 2>&1; then
+		$SUDO update-initramfs -u -k "$(uname -r)" || { echo "update-initramfs failed; do NOT reboot yet." >&2; exit 1; }
+	fi
 	echo
 	echo ">>> REBOOT. Then try 90 Hz:"
 	echo "    XRT_COMPOSITOR_DESIRED_MODE=0 ./jack-in.sh 3dof   # native 2880x1440@90"
 	echo "    (if that fails, MODE=1 = 4320x2160@90)"
 	echo ">>> AND LOOK AT THE PANEL. The API reports 90 fps even when it is black."
+	echo ">>> After the reboot: scripts/verify-patched-nvidia.sh (is the loaded module the patched one?)."
+	echo ">>> Re-running this after a driver bump: scripts/install-patched-nvidia.sh (dry-runs first, --check needs no root)."
 }
 
 case "$STEP" in
