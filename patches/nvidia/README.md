@@ -1,6 +1,14 @@
 # NVIDIA open-gpu-kernel-modules patches (90 Hz for the HP Reverb G2)
 
-Four patches for the `nvidia-kernel-open-dkms` 595.71.05 package.
+Four patches for the `nvidia-kernel-open-dkms` 595-series package.
+
+**Validated versions.** The series applies cleanly (`patch -p1`, offsets only, no fuzz),
+compiles, installs through DKMS and loads on **595.71.05** and on **595.112.07** (applied,
+built and loaded on 2026-12-09, `docs/153-nvidia-patch-loss-2026-11-18.md`). Physical
+verification differs: 595.71.05 was checked in the headset at 90 Hz (`docs/19`);
+**595.112.07 has not been re-verified physically yet** (the `scripts/verify-bpc.sh` byte-18
+check plus a human looking at the panel at 90 Hz is still pending). It does not apply to
+615 and later (`0001`, `0002` and `0004` fail there); the 615 port is described below.
 
 | Patch | Origin | What |
 |---|---|---|
@@ -28,11 +36,22 @@ clearing it needs the `master_drop` path, which this change does not touch.
 
 ## Delivery
 
-`scripts/bootstrap-lab.sh patch-nv` copies the four files into `/usr/src/nvidia-595.71.05/patches/`,
+To (re)apply the series to the installed driver, run `sudo scripts/install-patched-nvidia.sh`
+(root, by hand; it dry-runs each patch, edits `dkms.conf` only if it has no `PATCH[]` lines,
+builds first and installs only if the build log shows all four patches applied; the running
+kernel only unless told otherwise, see its header). Check the result with
+`scripts/verify-patched-nvidia.sh`. **A driver package change resets the DKMS source tree
+and silently drops the patches**, so re-run it (or at least `scripts/nvidia-patch-guard.sh`)
+after any apt change that touches an `nvidia-*` package: `docs/153` is the incident,
+`docs/24` the procedure.
+
+`scripts/bootstrap-lab.sh patch-nv` does the same for a fresh lab install: it copies the four files into `/usr/src/nvidia-<installed version>/patches/`,
 dry-runs each one, adds `PATCH[0..3]` to `dkms.conf`, then builds and installs through DKMS. The
 patches are applied to a copy on every build, so they survive kernel upgrades. Project-VR's own
 route is a manual `.ko` install on Ubuntu. Plan and test protocol: `docs/04-lab-90hz.md`. On
 610.x drivers the `flatnessDetThresh` hunks of 0001 have to be dropped.
 
 `scripts/pre-update-check.sh`, `scripts/post-update-verify.sh` and `scripts/sanity-check.sh`
-check that all four patch files are still wired in after a driver update (`docs/24`).
+check that all four patch files are still wired in after a driver update (`docs/24`); they
+are manual scripts, which is why `scripts/nvidia-patch-guard.sh` and its optional apt hook
+exist (`docs/153`).
