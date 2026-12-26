@@ -9,6 +9,10 @@
 #   * Monado `main` head and the head of each merge request listed in MRS
 #   * NVIDIA open-gpu-kernel-modules: newest release tags, state of pull request 1275
 #   * NVIDIA forum thread 337744: number of posts and the last poster
+#   * Basalt and xrizer `main` heads (both carry a patch series here)
+#   * forks of this repository on GitHub: who, and when they last pushed
+#
+# Not covered: comments on the Monado merge requests (reading them needs a token).
 #
 # It only reads public endpoints (git ls-remote, the GitHub REST API without a token, the forum's
 # public JSON). It never posts, comments, pushes, or touches this machine's driver or services.
@@ -27,6 +31,9 @@ MONADO_URL="${MONADO_URL:-https://gitlab.freedesktop.org/monado/monado.git}"
 NV_URL="${NV_URL:-https://github.com/NVIDIA/open-gpu-kernel-modules.git}"
 NV_PR="${NV_PR:-1275}"
 FORUM_TOPIC="${FORUM_TOPIC:-337744}"
+BASALT_URL="${BASALT_URL:-https://gitlab.freedesktop.org/mateosss/basalt.git}"
+XRIZER_URL="${XRIZER_URL:-https://github.com/Supreeeme/xrizer.git}"
+OWN_REPO="${OWN_REPO:-Wintch/reverb-g2}"
 SAVE=1
 [ "${1:-}" = "--no-save" ] && SAVE=0
 
@@ -69,6 +76,24 @@ fo=$(curl -s -m 30 "https://forums.developer.nvidia.com/t/$FORUM_TOPIC.json" |
 d=json.load(sys.stdin)["post_stream"]["posts"]
 print("posts=%d last=%s@%s" % (len(d), d[-1]["username"], d[-1]["created_at"][:10]))' 2>/dev/null)
 if [ -z "$fo" ]; then echo "!! could not read forum topic $FORUM_TOPIC" >&2; incomplete=1; else kv "forum.$FORUM_TOPIC" "$fo"; fi
+
+# --- Basalt and xrizer main ---
+for pair in "basalt $BASALT_URL" "xrizer $XRIZER_URL"; do
+	name=${pair%% *}; url=${pair#* }
+	h=$(timeout 90 git ls-remote "$url" refs/heads/main 2>/dev/null | cut -f1)
+	if [ -z "$h" ]; then echo "!! could not read $url" >&2; incomplete=1; else kv "$name.main" "$h"; fi
+done
+
+# --- forks of this repository (an empty list is a valid answer, an error object is not) ---
+if fk=$(curl -s -m 30 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$OWN_REPO/forks?per_page=100" |
+	python3 -I -c 'import sys,json
+d=json.load(sys.stdin)
+assert isinstance(d, list)
+print(",".join(sorted("%s@%s" % (r["full_name"], r["pushed_at"][:10]) for r in d)) or "none")' 2>/dev/null); then
+	kv repo.forks "$fk"
+else
+	echo "!! could not read the forks of $OWN_REPO (rate limit?)" >&2; incomplete=1
+fi
 
 # --- compare with the previous run ---
 moved=0

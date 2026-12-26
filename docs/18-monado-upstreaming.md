@@ -195,6 +195,36 @@ devices default to off or preserve upstream behaviour.
 
 ---
 
+## Status 2026-12-26: upstream check (previous one: 2026-12-09)
+
+Read-only; nothing pushed, posted or commented upstream. All "applies" results are text-level:
+nothing was built or run on a headset.
+
+- **Monado** `main` = `70160224c` (2026-12-24), 98 non-merge commits since `07c0fe1c9`. No new
+  comments on our five open MRs. !2968 and !3020 merge cleanly; !2967, !2969 and !3004 still conflict in
+  `wmr_hmd.c`, and the three `rebase-*-20261209` local branches still merge cleanly.
+  The constellation tracker changed a lot: divergence detection/reset (`ac407bb02`), gravity-based match
+  filtering (`7447516b1`), fusion seeded from PnP (`5a94cf174`), dead-reckoning flags (`af1691c73`,
+  the !3145 change discussed below, now merged). AI policy !3066 and !3116: both still open.
+- **Basalt** `main` = `805c978` (2026-12-25), 9 commits past our pin `df6e970`, after months without
+  any. Upstream reports 34% lower latency and 25% lower memory for `805c978` alone, on top of a
+  "~2.2x" tracker speed-up in `f355528`. `6092715` fixes the same essential-matrix index as our
+  patch 0022. Applied in order, 14 of our 21 patch files still apply; 0005, 0009, 0010, 0012, 0019,
+  0020-0021 and 0022 do not. Config files now need `optical_flow_min_update` and `vio_min_cost_decrease`.
+- **xrizer** `main` = `d01051e67` (2026-12-17), 2 commits since the last check (OpenVR 2.18.4
+  interfaces, a panic fix for non-VR Proton games). 13 of our 17 patches apply; 0003, 0009 and
+  0010 already failed on the previous head, 0012 is new.
+- **NVIDIA** newest tag 621.73.07 still has the `bpc < 8` clamp. Our 615 port `d2028a13` applies to it.
+  595.112.13 (2026-11-23) takes all four patches of `patches/nvidia/`. PR 1275: no movement since 2026-09-17.
+  Forum 337744: last post still 2026-11-21.
+- **Fork `pingpongcat/reverb-g2`**, branch `fedora44-controller-6dof` (2026-11-20): an independent worn
+  report on Fedora 44, RTX 4060 + RTX 2060. It has the first headset run of
+  `patches/monado/unapplied/`, four new patches (0117-0120) and measurement tools. It also reports a picture on
+  stock 615.78.08 at an 11.11 ms frame period, with the refresh rate not independently verified. No pull
+  request was opened. Not reproduced here.
+
+`scripts/upstream-sweep.sh` now also watches Basalt, xrizer and the forks of this repository.
+
 ## Status 2026-12-09: drift against upstream `main`, local rebases (nothing pushed)
 
 Read-only survey plus local rebases. **Nothing was pushed, posted or commented upstream.**
