@@ -10,6 +10,9 @@ files listed in `applies-on-base.txt` (22 patches, since `0020-0021` is one file
 does nothing. After a build, check that `libbasalt.so` exists: a failed configure can leave a
 directory that looks built.
 
+Upstream `805c978` (2026-12-25) is much faster; a port of this series to it is measured but not adopted, see
+`docs/154-basalt-805c978-evaluation-2026-12-26.md`.
+
 0022 is Mateo de Mayo's upstream fix from `mateosss/efix`, author preserved.
 
 | # | What |
