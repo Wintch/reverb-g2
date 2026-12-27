@@ -5,9 +5,9 @@
 #   host.sh cookie            root, with XAUTHORITY=<the X session's file>: a cookie only user 10099 can read, for step 3
 #   host.sh create <gpu|sensors|display|ab> [seconds] [x11|direct]    then: docker start -a reverb-prueba
 #   host.sh clean             root: stop and remove the container, the rule, the nodes and the cookie; the results stay
-# Settings: DATA, IMAGE, XUSER_DISPLAY, EXPECT_GPU (step 1 fails on any other card), HMD_MODE (1 = 90 Hz), VK_DISPLAY (output number for `direct`)
+# Settings: DATA (results folder, default /srv/reverb-prueba), IMAGE (the tag you built, default reverb-prueba:2), XUSER_DISPLAY, EXPECT_GPU (step 1 fails on any other card), HMD_MODE (1 = 90 Hz), VK_DISPLAY (output number for `direct`)
 set -u
-DATA=${DATA:-/srv/models-gpu/reverb-prueba}; IMAGE=${IMAGE:-reverb-prueba:2}; D=${XUSER_DISPLAY:-:0}; G=10099
+DATA=${DATA:-/srv/reverb-prueba}; IMAGE=${IMAGE:-reverb-prueba:2}; D=${XUSER_DISPLAY:-:0}; G=10099
 RULE=/run/udev/rules.d/99-reverb-prueba.rules; NODES=/dev/reverb-prueba; COOKIE=/run/reverb-prueba.xauth; IDS="03f0:0580 045e:0659"
 RUN=${RUN:-0}; bad=0
 do_() { if [ "$RUN" = 1 ]; then "$@" || { echo "FAILED: $*" >&2; bad=1; return 1; }; else printf '%q ' "$@"; echo; fi; }

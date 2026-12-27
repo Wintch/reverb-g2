@@ -16,6 +16,7 @@
 !*.sh
 !*.c
 !*.h
+!container-test/*.cpp
 !*.ps1
 !*.patch
 !*.diff

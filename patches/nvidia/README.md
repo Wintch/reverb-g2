@@ -54,8 +54,9 @@ With the patch the desktop can light the headset as an ordinary 90 Hz monitor; s
 (`xrandr --output DP-0 --off`), or it cannot take the display.
 
 To (re)apply the series to the installed driver, run `sudo scripts/install-patched-nvidia.sh`
-(root, by hand; it dry-runs each patch, edits `dkms.conf` only if it has no `PATCH[]` lines,
-builds first and installs only if the build log shows all four patches applied; the running
+(root, by hand; it dry-runs each patch of the chosen set, all four unless `ONLY` says otherwise; writes the `PATCH[]` lines of
+`dkms.conf` if there are none, and replaces a different set only with `RESET_PATCHES=1`;
+builds first and installs only if the build log shows every chosen patch applied; the running
 kernel only unless told otherwise, see its header). Check the result with
 `scripts/verify-patched-nvidia.sh`. **A driver package change resets the DKMS source tree
 and silently drops the patches**, so re-run it (or at least `scripts/nvidia-patch-guard.sh`)

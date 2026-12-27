@@ -23,10 +23,18 @@ Worn on 2026-12-27: good image. Side effect of the patch: the desktop can now li
 | 3 | `display 60`, then `ab 120` | the video output | a person sees the scene; nothing else proves it |
 
 `host.sh` prints the exact host commands (`RUN=1` runs them): `prep`, `check`, `cookie`, `create <step>`, `clean`.
+Results go to `DATA` on the host, by default `/srv/reverb-prueba`; set it for every `host.sh` command if you want another folder.
+Build the image first, with the tag `host.sh` expects (`IMAGE`, default `reverb-prueba:2`; it is never pulled):
+
+```
+T=<build trees> PHOTO=<360 photo.jpg> ./make-context.sh /tmp/reverb-context
+docker build -t reverb-prueba:2 /tmp/reverb-context
+```
+
 Order: plug the headset in, `prep`, then per step `create`, `docker start -a reverb-prueba`, `docker rm
 reverb-prueba`; `cookie` (with `XAUTHORITY` set to the X session's file) before step 3; `clean` at the end. After a reboot run `prep` again. With `RUN=1`, `create`
 refuses if `check` finds a problem or the cookie is missing.
-`PHOTO=<360 photo.jpg> T=<build trees> make-context.sh <dir>` gathers the binaries for the Dockerfile (its header lists the trees); `COMMITS` and `SHA256SUMS` there say what they are.
+`PHOTO=<360 photo.jpg> T=<build trees> make-context.sh <dir>` gathers the binaries for the Dockerfile (its header lists the trees; `T` and `PHOTO` are required); `COMMITS` and `SHA256SUMS` there say what they are.
 
 Step 1b needs no headset either: copy `scene-null.sh` to `/data` and create it with the same limits as step 1:
 `./host.sh create gpu | sed 's|--name reverb-prueba |&--entrypoint bash |; s| gpu *$| /data/scene-null.sh 20|'`
