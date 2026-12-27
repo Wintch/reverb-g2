@@ -1,8 +1,8 @@
-From 5da4ccc1c7776ce63b3d592fe73dc8e4b7f1e6d8 Mon Sep 17 00:00:00 2001
+From 21b3c43709fd2a9569c06c0888898399684d3ede Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Wed, 19 Aug 2026 03:04:51 -0300
-Subject: [PATCH 1/2] d/wmr: WMR_CONTROLLER_CAM_EXPOSURE_US/GAIN -- manual
- override for the fixed controller-frame exposure
+Subject: [PATCH] d/wmr: WMR_CONTROLLER_CAM_EXPOSURE_US/GAIN -- manual override
+ for the fixed controller-frame exposure
 
 The controller-tracking frames never adapt (WMR_AUTOEXPOSURE only drives the
 SLAM frames) and have always run the reference 6000/100. T221 (2026-08-19)
@@ -23,11 +23,11 @@ Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
  1 file changed, 24 insertions(+), 2 deletions(-)
 
 diff --git a/src/xrt/drivers/wmr/wmr_camera.c b/src/xrt/drivers/wmr/wmr_camera.c
-index 11ac62fc6..3263764ac 100644
+index e73cfb124..e8432060e 100644
 --- a/src/xrt/drivers/wmr/wmr_camera.c
 +++ b/src/xrt/drivers/wmr/wmr_camera.c
-@@ -83,6 +83,19 @@ wmr_camera_set_ctrl_exposure_gain(struct wmr_camera *cam, uint8_t camera_id, uin
- #define DEFAULT_CTRL_GAIN 100
+@@ -80,6 +80,19 @@ wmr_camera_set_ctrl_exposure_gain(struct wmr_camera *cam, uint8_t camera_id, uin
+ #define DEFAULT_CTRL_GAIN 0x0001
  #define DEFAULT_GAIN 127
  
 +/*
@@ -46,7 +46,7 @@ index 11ac62fc6..3263764ac 100644
  #define WMR_FRAMETYPE_SLAM 0x0
  #define WMR_FRAMETYPE_CONTROLLER 0x2
  
-@@ -572,10 +585,19 @@ wmr_camera_open(struct wmr_camera_open_config *config)
+@@ -569,10 +582,19 @@ wmr_camera_open(struct wmr_camera_open_config *config)
  	 * must be unchanged. If the SLAM view degrades, the mapping is wrong: revert.
  	 */
  	if (debug_get_bool_option_wmr_constellation_controllers()) {
@@ -68,6 +68,3 @@ index 11ac62fc6..3263764ac 100644
  			if (status != 0) {
  				WMR_CAM_ERROR(cam, "Failed to set controller-tracking exposure and gain for camera %d",
  				              i);
--- 
-2.47.3
-

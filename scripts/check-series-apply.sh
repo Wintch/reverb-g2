@@ -31,8 +31,15 @@ PDIR="$HERE/patches/$SERIES"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-git clone -q --no-checkout "$REPO" "$WORK/tree" || { echo "clone of $REPO failed" >&2; exit 1; }
-git -C "$WORK/tree" checkout -q "$BASE" || { echo "base $BASE not found in $REPO" >&2; exit 1; }
+# Take ONLY the history of the base. A full clone of a working repository also carries the objects of
+# its other branches, and `git am -3` then succeeds here with blobs that a fresh upstream clone does
+# not have: two Monado patches passed this check that way and stopped bootstrap-lab.sh for others.
+git init -q "$WORK/tree" || exit 1
+SHA="$BASE"
+[ -d "$REPO" ] && SHA="$(git -C "$REPO" rev-parse --verify -q "$BASE^{commit}")"
+[ -n "$SHA" ] || { echo "base $BASE not found in $REPO" >&2; exit 1; }
+git -C "$WORK/tree" fetch -q --no-tags "$REPO" "$SHA" || { echo "cannot fetch $SHA from $REPO (give the full sha for a URL)" >&2; exit 1; }
+git -C "$WORK/tree" checkout -q FETCH_HEAD || { echo "base $BASE not found in $REPO" >&2; exit 1; }
 git -C "$WORK/tree" config user.email check@localhost
 git -C "$WORK/tree" config user.name check
 FULL_BASE="$(git -C "$WORK/tree" rev-parse HEAD)"

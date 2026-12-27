@@ -260,7 +260,7 @@ WMR code paths are untested on a headset, and the hand-tracking branch was not c
 branch has an identical tree (same `git rev-parse <branch>^{tree}`).
 
 **Lab patch series** (`patches/monado`, 76 patches; `scripts/check-series-apply.sh`): on its pin
-`735e29e4e` it applies 74 clean + 2 by 3-way merge, none skipped. On current `main` it applies
+`735e29e4e` it applies 74 clean + 2 by 3-way merge, none skipped (corrected 2026-12-27: those two failed on a fresh clone; now 76 clean). On current `main` it applies
 23 clean + 3 by 3-way merge = 26 of 76, 50 skipped. Failures cascade, because patches are applied
 cumulatively, which inflates that number; a per-patch heuristic (patch context lines against
 lines upstream changed; a rough estimate, not re-run) says about 37 of 76 touch upstream-changed lines. Moving the lab base to

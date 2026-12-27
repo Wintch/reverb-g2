@@ -1,8 +1,8 @@
-From 3924411a222fd4a8ac43ef37694d6d22fa17a8b0 Mon Sep 17 00:00:00 2001
+From b8ca878d440ea38f9921a53094e94a3bc47d5df2 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Thu, 27 Aug 2026 04:50:01 -0300
-Subject: [PATCH 1/2] d/wmr: WMR_FORWARD_ANGULAR_VELOCITY -- forward head
- angular velocity to SteamVR (opt-in)
+Subject: [PATCH] d/wmr: WMR_FORWARD_ANGULAR_VELOCITY -- forward head angular
+ velocity to SteamVR (opt-in)
 
 wmr_hmd_get_slam_tracked_pose() unconditionally clears
 XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT before returning, so every consumer
@@ -46,11 +46,11 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
  1 file changed, 65 insertions(+)
 
 diff --git a/src/xrt/drivers/wmr/wmr_hmd.c b/src/xrt/drivers/wmr/wmr_hmd.c
-index 4fc653103..5ec7309a6 100644
+index 113b643ce..cd9b2e945 100644
 --- a/src/xrt/drivers/wmr/wmr_hmd.c
 +++ b/src/xrt/drivers/wmr/wmr_hmd.c
 @@ -93,6 +93,21 @@ DEBUG_GET_ONCE_BOOL_OPTION(wmr_handtracking, "WMR_HANDTRACKING", true)
- //! just orientation. See docs/03-controllers.md.
+ //! but nothing changes about any reported pose.
  DEBUG_GET_ONCE_BOOL_OPTION(wmr_constellation_controllers, "WMR_CONSTELLATION_CONTROLLERS", false)
  
 +//! Default off. On the SLAM head-pose path, wmr_hmd_get_slam_tracked_pose() always clears
@@ -152,6 +152,3 @@ index 4fc653103..5ec7309a6 100644
  }
  
  static xrt_result_t
--- 
-2.47.3
-
