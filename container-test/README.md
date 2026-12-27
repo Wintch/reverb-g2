@@ -2,8 +2,8 @@
 
 Purpose: compare the current and the new Basalt (`docs/154`) with a worn Reverb G2 on a shared GPU host, giving
 the container as little access as each step needs. For: whoever runs the test and whoever owns that host.
-Status (2026-12-26, image `reverb-prueba:2`): step 1 and the permissions tested in a container **without GPU or
-headset**; the logic of steps 2 and 3 (wake, rounds, stop, panel off) tested against a scripted stand-in for the
+Status (2026-12-27, image `reverb-prueba:2`): steps 1 and 1b passed on an RTX 3060 Ti (driver 595.112.13, CDI), no
+headset; the permissions tested in a container without one; the logic of steps 2 and 3 (wake, rounds, stop, panel off) tested against a scripted stand-in for the
 service. Steps 2 and 3 have never run with the real headset in a container.
 
 | Step | Command | Adds to the previous one | Passes when |
@@ -15,7 +15,7 @@ service. Steps 2 and 3 have never run with the real headset in a container.
 
 `host.sh` prints the exact host commands (`RUN=1` runs them): `prep`, `check`, `cookie`, `create <step>`, `clean`.
 Order: plug the headset in, `prep`, then per step `create`, `docker start -a reverb-prueba`, `docker rm
-reverb-prueba`; `cookie` before step 3; `clean` at the end. After a reboot run `prep` again. With `RUN=1`, `create`
+reverb-prueba`; `cookie` (with `XAUTHORITY` set to the X session's file) before step 3; `clean` at the end. After a reboot run `prep` again. With `RUN=1`, `create`
 refuses if `check` finds a problem or the cookie is missing.
 `make-context.sh <dir>` gathers the binaries for the Dockerfile; `COMMITS` and `SHA256SUMS` there say what they are.
 
@@ -46,7 +46,7 @@ Never use `docker rm -f` on a running container: the panel stays lit.
 
 - `x11` (used on our rigs without a container): Monado takes the output through the host's X server with
   `VK_EXT_acquire_xlib_display` (`comp_window_direct_nvidia.c`). It needs the X socket and its cookie, which is
-  the same as controlling that session. The cookie file is readable only by its owner and user 10099; restarting
+  the same as controlling that session. The cookie file is readable only by user 10099 (and root); restarting
   the graphical session afterwards is what revokes it. Only the headset's output (by EDID) is released.
 - `direct`: `XRT_COMPOSITOR_FORCE_VK_DISPLAY` uses only `VK_KHR_display` (`comp_window_vk_display.c`), no X at
   all. The host's graphical session has to be stopped, and the container joins the `video` group for

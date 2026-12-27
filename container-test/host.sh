@@ -2,13 +2,13 @@
 # host.sh: prints (default) or runs (RUN=1) the exact host commands for the headset test container.
 #   host.sh prep              root: data folder, rule in /run and closed hidraw nodes in /dev (both gone at reboot)
 #   host.sh check             the container can reach the headset and no other USB or hidraw device
-#   host.sh cookie            as the X session's user: a cookie file for step 3 through X11
+#   host.sh cookie            root, with XAUTHORITY=<the X session's file>: a cookie only user 10099 can read, for step 3
 #   host.sh create <gpu|sensors|display|ab> [seconds] [x11|direct]    then: docker start -a reverb-prueba
 #   host.sh clean             root: stop and remove the container, the rule, the nodes and the cookie; the results stay
 # Settings: DATA, IMAGE, XUSER_DISPLAY, EXPECT_GPU (step 1 fails on any other card), VK_DISPLAY (output number for `direct`)
 set -u
 DATA=${DATA:-/srv/models-gpu/reverb-prueba}; IMAGE=${IMAGE:-reverb-prueba:2}; D=${XUSER_DISPLAY:-:0}; G=10099
-RULE=/run/udev/rules.d/99-reverb-prueba.rules; NODES=/dev/reverb-prueba; COOKIE=/tmp/reverb-prueba.xauth; IDS="03f0:0580 045e:0659"
+RULE=/run/udev/rules.d/99-reverb-prueba.rules; NODES=/dev/reverb-prueba; COOKIE=/run/reverb-prueba.xauth; IDS="03f0:0580 045e:0659"
 RUN=${RUN:-0}; bad=0
 do_() { if [ "$RUN" = 1 ]; then "$@" || { echo "FAILED: $*" >&2; bad=1; return 1; }; else printf '%q ' "$@"; echo; fi; }
 no() { echo "NOT OK: $*" >&2; bad=1; }
@@ -45,7 +45,8 @@ prep)
 	[ "$RUN" != 1 ] || { sleep 1; check; } ;;
 check) check ;;
 cookie)
-	do_ bash -c 'set -eo pipefail; umask 077; rm -f "$1"; trap '\''rm -f "$1"'\'' ERR; xauth nlist "$2" | sed "s/^..../ffff/" | xauth -q -f "$1" nmerge -; [ -s "$1" ]; setfacl -m u:'$G':r "$1"' cookie $COOKIE "$D" ;;
+	root cookie; [ -s "${XAUTHORITY:-}" ] || { echo "set XAUTHORITY to the X session's cookie file" >&2; exit 1; }
+	do_ bash -c 'set -eo pipefail; umask 077; rm -f "$1"; trap '\''rm -f "$1"'\'' ERR; xauth -i -f "$3" nlist "$2" | sed "s/^..../ffff/" | xauth -q -f "$1" nmerge -; [ -s "$1" ]; chown '$G:$G' "$1"' cookie $COOKIE "$D" "$XAUTHORITY" ;;
 create)
 	step=${2:-}; secs=${3:-}; how=${4:-x11}
 	case "$step" in gpu|sensors|display|ab) ;; *) echo "unknown step '$step'" >&2; exit 2;; esac
