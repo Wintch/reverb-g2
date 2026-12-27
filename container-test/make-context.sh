@@ -7,6 +7,7 @@ B=$T/monado/build/src/xrt/targets; cp "$B/service/monado-service" "$B/cli/monado
 cp "$T/openxr/build/src/tests/hello_xr/hello_xr" "$O/vr/"; cp -L "$T/openxr/build/src/loader/libopenxr_loader.so.1" "$O/vr/lib/"
 cp -L "$T/basalt-base/build-v3/libbasalt.so" "$O/vr/basalt-old/"; cp -L "$T/basalt-port/build-v3/libbasalt.so" "$O/vr/basalt-new/"
 cp "$T/cfg/g2-old.json" "$O/vr/cfg/old.json"; cp "$T/cfg/g2-early-on.json" "$O/vr/cfg/new.json"
+cp "${PHOTO:-$H/../../photo360/venice_sunset.jpg}" "$O/vr/scene.jpg"   # hello_xr exits at once without its photo
 printf '{"file_format_version":"1.0.0","runtime":{"name":"Monado","library_path":"/opt/vr/libopenxr_monado.so"}}\n' >"$O/vr/monado.json"
 g++ -O2 -std=c++17 -I"$T/openxr/include" -I"$T/openxr/build/include" "$H/posepoll.cpp" -o "$O/vr/posepoll" "$O/vr/lib/libopenxr_loader.so.1"
 g++ -O2 -std=c++17 -I"$T/basalt-port/thirdparty/vit" $(pkg-config --cflags opencv4) "$T/live/vitlive.cpp" -o "$O/vr/vitlive" -lopencv_imgcodecs -lopencv_core -ldl -pthread
