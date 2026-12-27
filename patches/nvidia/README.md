@@ -39,14 +39,15 @@ can open `/dev/nvidia-modeset` may flip on that head. **If you only need 90 Hz o
 
 ## Delivery
 
-`0004` alone is enough for 90 Hz on X11 with Monado (595.112.13, worn 2026-12-27). Point `PATCH_DIR` at a directory that holds only
-that file:
+`0004` alone is enough for 90 Hz on X11 with Monado (595.112.13, worn 2026-12-27). To install only that one:
 
 ```
-mkdir ~/nv-0004 && cp patches/nvidia/0004-*.patch ~/nv-0004/
-PATCH_DIR=~/nv-0004 scripts/install-patched-nvidia.sh --check
-sudo env PATCH_DIR=$HOME/nv-0004 scripts/install-patched-nvidia.sh
+ONLY=0004 scripts/install-patched-nvidia.sh --check
+sudo env ONLY=0004 scripts/install-patched-nvidia.sh
 ```
+
+The choice is remembered in `/var/lib/reverb-g2/nvidia-patches`, which later runs after a driver update and the checking scripts
+read (`ONLY=all` goes back to the four).
 
 A Wayland DRM lease still needs `0002`. The installer refuses to go from one set of patches to another unless `RESET_PATCHES=1`.
 With the patch the desktop can light the headset as an ordinary 90 Hz monitor; switch that output off before starting Monado
@@ -68,6 +69,6 @@ route is a manual `.ko` install on Ubuntu. Plan and test protocol: `docs/04-lab-
 610.x drivers the `flatnessDetThresh` hunks of 0001 have to be dropped.
 
 `scripts/pre-update-check.sh`, `scripts/post-update-verify.sh` and `scripts/sanity-check.sh`
-check that all four patch files are still wired in after a driver update (`docs/24`); they
+check that the chosen patches (all four by default) are still wired in after a driver update (`docs/24`); they
 are manual scripts, which is why `scripts/nvidia-patch-guard.sh` and its optional apt hook
 exist (`docs/153`).

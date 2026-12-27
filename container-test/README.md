@@ -2,18 +2,17 @@
 
 Purpose: compare the current and the new Basalt (`docs/154`) with a worn Reverb G2 on a shared GPU host, giving
 the container as little access as each step needs. For: whoever runs the test and whoever owns that host.
-Status (2026-12-27, RTX 3060 Ti, NVIDIA 595.112.13, CDI): steps 1, 1b and 2 pass with the real headset at rest; step 3
-draws on the headset's display and switches it off, with nobody looking yet. The run with movement and the blind
-comparison are pending. The first runs with the headset found four faults in `vr.sh`, all fixed: it read Monado's log
+Status (2026-12-27, RTX 3060 Ti, NVIDIA 595.112.13, CDI): all steps pass with the real headset, and the blind
+comparison was worn and moving at 90 Hz (`docs/154`). The first runs with the headset found four faults in `vr.sh`, all fixed: it read Monado's log
 before Monado had chosen the headset; it looked for the display in `/sys/class/drm`, which this driver leaves empty
 under X11; it skipped the wake-up when X still listed the output of the previous round; and it accepted a scene that
 Monado had drawn in a desktop window. A step 3 run now fails unless Monado reports the headset's own display mode.
 
-`HMD_MODE` picks the mode: 2 is 4320x2160 at 60 Hz (default), 1 is 90 Hz, which needs the patched driver
+`HMD_MODE` (passed on by `host.sh create`) picks the mode: 2 is 4320x2160 at 60 Hz (default), 1 is 90 Hz, which needs the patched driver
 (`patches/nvidia`). `panelstat.py` logs what the headset reports about its panel. On the stock driver: 60 Hz gives
 `backlight=1 refresh=60 bpc=6`; 90 Hz never reports the backlight on (10 s and 25 s runs).
-With patch `0004` alone (same version, X11) the headset reports `backlight=1 refresh=90 bpc=8` at 4320x2160, five scenes out of five.
-Worn on 2026-12-27: good image (`docs/154`). Side effect of the patch: the desktop can now light the headset as a 90 Hz monitor. Xfce did so about
+With patch `0004` alone (same version, X11) the headset reports `backlight=1 refresh=90 bpc=8` at 4320x2160, every scene.
+Worn on 2026-12-27: good image. Side effect of the patch: the desktop can now light the headset as a 90 Hz monitor. Xfce did so about
 2 s after it woke, and Monado then failed with `vkAcquireXlibDisplayEXT: VK_ERROR_UNKNOWN`; `vr.sh` switches that output off first.
 
 | Step | Command | Adds to the previous one | Passes when |
@@ -27,7 +26,7 @@ Worn on 2026-12-27: good image (`docs/154`). Side effect of the patch: the deskt
 Order: plug the headset in, `prep`, then per step `create`, `docker start -a reverb-prueba`, `docker rm
 reverb-prueba`; `cookie` (with `XAUTHORITY` set to the X session's file) before step 3; `clean` at the end. After a reboot run `prep` again. With `RUN=1`, `create`
 refuses if `check` finds a problem or the cookie is missing.
-`make-context.sh <dir>` gathers the binaries for the Dockerfile; `COMMITS` and `SHA256SUMS` there say what they are.
+`PHOTO=<360 photo.jpg> T=<build trees> make-context.sh <dir>` gathers the binaries for the Dockerfile (its header lists the trees); `COMMITS` and `SHA256SUMS` there say what they are.
 
 Step 1b needs no headset either: copy `scene-null.sh` to `/data` and create it with the same limits as step 1:
 `./host.sh create gpu | sed 's|--name reverb-prueba |&--entrypoint bash |; s| gpu *$| /data/scene-null.sh 20|'`
@@ -63,9 +62,9 @@ Never use `docker rm -f` on a running container: the panel stays lit.
   `/dev/dri/card*`. **Never tried here**: the driver may keep the display for its console, and upstream marks the
   frame timing of this path as untested. `VK_DISPLAY=99` prints the list of outputs; there is no default, output 0 may be a monitor.
 
-60 Hz only: 90 Hz needs the kernel module patches (`patches/nvidia/`). The panel flickers at 60 Hz by design.
+60 Hz by default; `HMD_MODE=1` gives 90 Hz and needs the patched driver (`patches/nvidia/`). The panel flickers at 60 Hz by design.
 
 ## Blind comparison
 
-`ab` runs A B B A. Which one is new is random and only in `/data/<run>/key.txt`: write the verdict before opening
-it. Then `python3 -I timing.py /data/<run>/[1-4]-*` gives latency and pose rate per round.
+`ab` runs A B B A. Which one is new is random and written to `/data/<run>/key.txt`. The round folders and logs
+give it away too: write the verdict before opening anything in `/data/<run>`. Then `python3 -I timing.py /data/<run>/[1-4]-*` gives latency and pose rate per round.

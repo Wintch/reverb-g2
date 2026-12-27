@@ -5,7 +5,7 @@
 #   host.sh cookie            root, with XAUTHORITY=<the X session's file>: a cookie only user 10099 can read, for step 3
 #   host.sh create <gpu|sensors|display|ab> [seconds] [x11|direct]    then: docker start -a reverb-prueba
 #   host.sh clean             root: stop and remove the container, the rule, the nodes and the cookie; the results stay
-# Settings: DATA, IMAGE, XUSER_DISPLAY, EXPECT_GPU (step 1 fails on any other card), VK_DISPLAY (output number for `direct`)
+# Settings: DATA, IMAGE, XUSER_DISPLAY, EXPECT_GPU (step 1 fails on any other card), HMD_MODE (1 = 90 Hz), VK_DISPLAY (output number for `direct`)
 set -u
 DATA=${DATA:-/srv/models-gpu/reverb-prueba}; IMAGE=${IMAGE:-reverb-prueba:2}; D=${XUSER_DISPLAY:-:0}; G=10099
 RULE=/run/udev/rules.d/99-reverb-prueba.rules; NODES=/dev/reverb-prueba; COOKIE=/run/reverb-prueba.xauth; IDS="03f0:0580 045e:0659"
@@ -56,6 +56,7 @@ create)
 	A=(docker create --name reverb-prueba --pull never --restart no --user $G:$G --network none --read-only --tmpfs /tmp:size=256m --tmpfs "/run/vr:uid=$G,gid=$G,mode=700,size=64m"
 	   --cap-drop ALL --security-opt no-new-privileges --ulimit rtprio=99 --ulimit core=0 --memory 6g --memory-swap 6g --pids-limit 512 --cpuset-cpus "1-$(($(nproc --all) - 1))" --stop-timeout 60
 	   --device nvidia.com/gpu=all --mount "type=bind,src=$DATA,dst=/data" -e "EXPECT_GPU=${EXPECT_GPU:-RTX 3060 Ti}")
+	[ -z "${HMD_MODE:-}" ] || A+=(-e "HMD_MODE=$HMD_MODE")
 	if [ "$step" != gpu ]; then
 		check
 		A+=(--mount type=bind,src=/dev/bus/usb,dst=/dev/bus/usb --device-cgroup-rule 'c 189:* rw' --device-cgroup-rule "c $(awk '$2=="hidraw"{print $1; exit}' /proc/devices):* rw" --mount type=bind,src=/run/udev,dst=/run/udev,readonly)
@@ -72,6 +73,7 @@ clean)   # every line runs even if one before it failed; the exit code tells
 	root clean
 	if [ "$RUN" != 1 ] || docker container inspect reverb-prueba >/dev/null 2>&1; then do_ docker stop reverb-prueba; do_ docker rm -f reverb-prueba; fi
 	do_ rm -f $RULE; do_ udevadm control --reload; do_ find /dev/bus/usb -type c -group $G -exec chgrp root '{}' +
+	for i in $IDS; do do_ udevadm trigger --action=change --settle --subsystem-match=usb --attr-match=idVendor=${i%:*} --attr-match=idProduct=${i#*:}; done   # gives the host's own mode and group back
 	do_ rm -rf $NODES; if [ -d $COOKIE ]; then do_ rmdir $COOKIE; else do_ rm -f $COOKIE; fi
 	echo "# if step 3 used X11: restart the graphical session, which is what revokes the cookie" ;;
 *) sed -n 2,8p "$0"; exit 2 ;;

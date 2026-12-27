@@ -3,7 +3,7 @@
 #   gpu            step 1: Monado starts on the card with a simulated headset, no devices; replays /data/rec if present
 #   sensors [s]    step 2: the real headset's sensors and cameras, no image; old and new Basalt, s seconds each
 #   display [s]    step 3: image in the headset, new Basalt, s seconds
-#   ab [s]         step 3: blind comparison, rounds A B B A of s seconds; which is which is only in /data/<run>/key.txt
+#   ab [s]         step 3: blind comparison, rounds A B B A of s seconds; open nothing in /data/<run> before the verdict is written
 # HMD_MODE = 2 for 4320x2160 at 60 Hz (default), 1 for 90 Hz, which needs the patched NVIDIA driver (patches/nvidia).
 # DISPLAY set = take the headset output through X11; unset = Vulkan display VK_DISPLAY without X (host session stopped).
 set -u -m -o pipefail   # -m: each job is a process group, so a stop reaches all of it
@@ -18,7 +18,7 @@ stop() {   # SIGTERM lets Monado switch the panel off; the old Basalt can hang o
 	wait "$SVC" 2>/dev/null; SVC=; rm -f "$SOCK"; [ "${1:-TERM}$clean" = TERM1 ] && LIT=0; return 0; }
 dark() {   # a killed or crashed service leaves the panel lit: start it once more only to stop it properly
 	[ $LIT = 1 ] || return 0; say "switching the panel off"
-	start dark XRT_COMPOSITOR_NULL=1 WMR_SLAM=0 WMR_CAMERAS=0 && { real "$RUN/dark.log"; stop; }; [ $LIT = 0 ] || say "WARNING: the panel may still be lit"; }
+	start dark XRT_COMPOSITOR_NULL=1 WMR_SLAM=0 WMR_CAMERAS=0 && { real "$RUN/dark.log"; local ok=$?; stop; [ $ok = 0 ] || LIT=1; }; [ $LIT = 0 ] || say "WARNING: the panel may still be lit"; }
 job() { "$@" & JOB=$!; wait "$JOB"; local r=$?; JOB=; return $r; }   # bash only attends a signal at once inside wait
 bye() { trap : TERM INT; say "stopping"; [ -z "$JOB" ] || kill -TERM -- "-$JOB" 2>/dev/null; stop; dark; say "stopped"; exit 143; }
 trap bye TERM INT
@@ -43,7 +43,7 @@ headset() { for _ in $(seq 25); do reach && { say "headset devices: ok"; return 
 real() {   # the socket exists before Monado looks for devices: wait for its choice, up to 30 s
 	for _ in $(seq 150); do grep -q 'Using builder' "$1" && break; kill -0 "$SVC" 2>/dev/null || break; sleep 0.2; done
 	grep -q 'Using builder wmr\|Selected wmr' "$1" || { say "Monado did not select the wmr builder:"; grep -i 'builder\|select' "$1" | tail -5; return 1; }; }
-panel() {   # under X11 the kernel files stay empty on the NVIDIA driver (aishur, 595.112.13): ask X. EDID: HPN 36c1
+panel() {   # under X11 the kernel files stay empty on the NVIDIA driver (595.112.13): ask X. EDID: HPN 36c1
 	local e; [ -z "${DISPLAY:-}" ] || { [ -n "$(output)" ]; return; }
 	for e in /sys/class/drm/card*-DP-*/edid; do [ "$(od -An -tx1 -j8 -N4 "$e" 2>/dev/null | tr -d ' \n')" = 220ec136 ] && return 0; done; return 1; }
 output() { xrandr --prop | awk '/^[^ \t]/{o=$1} /00ffffffffffff00220ec136/{print o; exit}'; }

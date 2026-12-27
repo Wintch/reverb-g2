@@ -15,7 +15,10 @@ equal accuracy, see `docs/154-basalt-805c978-evaluation-2026-12-26.md`.
 
 **This base refuses a pipeline configuration without `config.optical_flow_min_update` and
 `config.vio_min_cost_decrease`** (it throws on load). The configurations in `scripts/` have both at 0.01, the upstream default;
-add them to your own files. To go back, check out the commit of this repository before the move.
+add them to your own files.
+
+**An existing `~/vr/basalt` is not moved by `sources`**, in either direction: move it aside (`mv ~/vr/basalt ~/vr/basalt.old`) and
+run `bootstrap-lab.sh sources` and `build` again. To go back, do that from commit `cba4d2f` of this repository.
 
 | # | What |
 |---|---|

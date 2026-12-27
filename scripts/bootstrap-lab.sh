@@ -245,6 +245,10 @@ do_sources() {
 	echo "### Basalt (SLAM)"
 	clone_at https://gitlab.freedesktop.org/mateosss/basalt.git basalt \
 		805c978dc317c76d6a986febd0e698d266950ff8 || return 1
+	git -C basalt merge-base --is-ancestor 805c978dc317c76d6a986febd0e698d266950ff8 HEAD 2>/dev/null || {
+		echo "    $BASE/basalt is on an older base than this repository expects: move it aside and re-run '$0 sources'" >&2
+		return 1
+	}
 	git -C basalt submodule update --init --recursive || return 1
 	apply_series basalt basalt || return 1
 
@@ -344,7 +348,7 @@ do_patch_nv() {
 	}
 
 	if grep -q '^PATCH\[0\]' "$SRC/dkms.conf" 2>/dev/null; then
-		echo "    dkms.conf already has the PATCH[] lines, not duplicating them"
+		echo "    dkms.conf already has $(grep -c '^PATCH\[' "$SRC/dkms.conf") PATCH[] lines, leaving them (scripts/install-patched-nvidia.sh changes the set)"
 	else
 		# dkms's PATCH[] mechanism applies to a COPY on every build, so the source tree
 		# stays clean and a kernel upgrade re-applies everything by itself.
@@ -354,6 +358,7 @@ do_patch_nv() {
 		PATCH[2]="0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch"
 		PATCH[3]="0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch"
 		EOF
+		$SUDO rm -f /var/lib/reverb-g2/nvidia-patches   # all four: no reduced set for the checks to expect
 	fi
 
 	# Build first and install over the old module: a failed build then leaves the

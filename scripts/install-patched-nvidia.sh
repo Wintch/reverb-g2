@@ -44,6 +44,9 @@
 #   NV_VER=<ver>              driver version (default: installed nvidia-kernel-open-dkms; with
 #                             this set the package-version check is skipped)
 #   PATCH_DIR=<dir>           where the patch files are (default: patches/nvidia of this repo)
+#   ONLY="0004"               use only these patch numbers. The set is remembered in
+#                             /var/lib/reverb-g2/nvidia-patches: later runs (after a driver bump) and
+#                             the checking scripts use it too. ONLY=all goes back to every patch.
 #   PATCH_SHA256SUMS=<file>   strict mode: 'sha256sum -c' this file (paths relative to PATCH_DIR)
 #                             before anything else. Without it the sha256 of the files used is
 #                             printed so you can compare it with what you reviewed.
@@ -124,6 +127,20 @@ for f in "$PATCH_DIR"/[0-9][0-9][0-9][0-9]-*.patch; do
 	[ -f "$f" ] && PATCHES+=("$(basename "$f")")
 done
 [ "${#PATCHES[@]}" -gt 0 ] || die "no NNNN-*.patch files in $PATCH_DIR"
+SET_FILE="${NV_SET_FILE:-/var/lib/reverb-g2/nvidia-patches}"
+ALL_COUNT="${#PATCHES[@]}"
+if [ -z "${ONLY:-}" ] && [ -s "$SET_FILE" ]; then
+	ONLY="$(sed -n 's/^\([0-9]\{4\}\)-.*\.patch$/\1/p' "$SET_FILE" | paste -sd' ')"
+	[ -z "$ONLY" ] || note "Using the set chosen earlier ($SET_FILE): $ONLY (ONLY=all for every patch)"
+fi
+if [ -n "${ONLY:-}" ] && [ "$ONLY" != all ]; then
+	PATCHES=()
+	for n in $ONLY; do
+		f="$(ls "$PATCH_DIR/$n"-*.patch 2>/dev/null | head -1)"
+		[ -n "$f" ] || die "no patch number $n in $PATCH_DIR"
+		PATCHES+=("$(basename "$f")")
+	done
+fi
 
 note "NVIDIA $NV_VER ($NV_FROM), running module ${RUN_VER:-none}, kernel $KVER, ${#PATCHES[@]} patches from $PATCH_DIR"
 
@@ -308,6 +325,11 @@ for k in "${KERNELS[@]}"; do
 	build_one "$k" || die "build/verification failed for $k. No module was installed for it."
 done
 
+if [ "${#PATCHES[@]}" -lt "$ALL_COUNT" ] || [ "$ALL_COUNT" -lt 4 ]; then
+	mkdir -p "$(dirname "$SET_FILE")" && printf '%s\n' "${PATCHES[@]}" > "$SET_FILE" || echo "    WARN cannot write $SET_FILE" >&2
+else
+	rm -f "$SET_FILE"
+fi
 [ -z "$CONF_WAS" ] || rm -f "$CONF_WAS"
 CONF_WAS=""   # built with these patches: keep the new dkms.conf from here on
 

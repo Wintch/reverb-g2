@@ -37,6 +37,7 @@
 #   GUARD_MODULES_DIR=<dir>   default /lib/modules (kernels listed there are "installed")
 #   GUARD_RUNNING_KERNEL=<k>  default uname -r
 #   GUARD_MARK=<file>         marker file (default /var/lib/reverb-g2/nvidia-patch-missing)
+#   GUARD_SET_FILE=<file>     the chosen set (default /var/lib/reverb-g2/nvidia-patches)
 #   GUARD_RECORD=1            write syslog + marker even when not root
 
 set -u
@@ -46,6 +47,13 @@ NEED=(0001-nvkms-VESA-DisplayID-DSC-VSDB-spec-correctness-fixes.patch
       0002-nvkms-nvidia-drm-enable-Wayland-DRM-lease-of-VR-HMDs.patch
       0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch
       0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch)
+
+# install-patched-nvidia.sh ONLY=... records a reduced set (0004 alone is enough for 90 Hz on X11): expect that one.
+SET_FILE="${GUARD_SET_FILE:-/var/lib/reverb-g2/nvidia-patches}"
+if [ -r "$SET_FILE" ]; then
+	mapfile -t CHOSEN < <(grep -E '^[0-9]{4}-.*\.patch$' "$SET_FILE")
+	[ "${#CHOSEN[@]}" -eq 0 ] || NEED=("${CHOSEN[@]}")
+fi
 
 USR_SRC="${GUARD_USR_SRC:-/usr/src}"
 DKMS_DIR="${GUARD_DKMS_DIR:-/var/lib/dkms}"
@@ -136,7 +144,7 @@ if [ "${#missing[@]}" -eq 0 ]; then
 	exit 0
 fi
 
-msg="NVIDIA $PKGVER DKMS build is STOCK: reverb-g2 patches missing (no 90 Hz, no HMD lease after the next reboot onto it). Fix: sudo scripts/install-patched-nvidia.sh"
+msg="NVIDIA $PKGVER DKMS build lacks reverb-g2 patches it should have (${#NEED[@]} expected; without them no 90 Hz or no HMD lease after the next reboot onto it). Fix: sudo scripts/install-patched-nvidia.sh"
 echo "$TAG: $msg" >&2
 shown=0
 for m in "${missing[@]}"; do

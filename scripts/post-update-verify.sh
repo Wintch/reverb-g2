@@ -53,11 +53,13 @@ if [ -z "$LOG" ]; then
     FAIL=1
 else
     echo "  log: $LOG"
-    for p in \
-        "0001-nvkms-VESA-DisplayID-DSC-VSDB-spec-correctness-fixes.patch" \
-        "0002-nvkms-nvidia-drm-enable-Wayland-DRM-lease-of-VR-HMDs.patch" \
-        "0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch" \
-        "0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch"; do
+    # The patches this machine should have: the set chosen with install-patched-nvidia.sh ONLY=..., else all four.
+    PATCH_SET="$(grep -E '^[0-9]{4}-.*\.patch$' /var/lib/reverb-g2/nvidia-patches 2>/dev/null)"
+    [ -n "$PATCH_SET" ] || PATCH_SET="0001-nvkms-VESA-DisplayID-DSC-VSDB-spec-correctness-fixes.patch
+0002-nvkms-nvidia-drm-enable-Wayland-DRM-lease-of-VR-HMDs.patch
+0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch
+0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch"
+    for p in $PATCH_SET; do
         if grep -q "Applying patch $p" "$LOG"; then
             echo "  OK: $p"
         else

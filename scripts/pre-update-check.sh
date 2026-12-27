@@ -46,7 +46,7 @@ else
 fi
 
 echo
-echo "=== are all 4 patches applied in the CURRENT build log? ==="
+echo "=== are the expected patches applied in the CURRENT build log? ==="
 # Only the build of the installed version for the RUNNING kernel. The old
 # 'find /var/lib/dkms/nvidia -iname make.log | sort | tail -1' picked the lexicographically last
 # log of ANY version and kernel ('595.71.05' sorts after '595.112.07', '6.12.9' after '6.12.111'),
@@ -57,11 +57,13 @@ if [ -z "$LOG" ]; then
 else
     echo "  log: $LOG"
     OK=1
-    for p in \
-        "0001-nvkms-VESA-DisplayID-DSC-VSDB-spec-correctness-fixes.patch" \
-        "0002-nvkms-nvidia-drm-enable-Wayland-DRM-lease-of-VR-HMDs.patch" \
-        "0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch" \
-        "0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch"; do
+    # The patches this machine should have: the set chosen with install-patched-nvidia.sh ONLY=..., else all four.
+    PATCH_SET="$(grep -E '^[0-9]{4}-.*\.patch$' /var/lib/reverb-g2/nvidia-patches 2>/dev/null)"
+    [ -n "$PATCH_SET" ] || PATCH_SET="0001-nvkms-VESA-DisplayID-DSC-VSDB-spec-correctness-fixes.patch
+0002-nvkms-nvidia-drm-enable-Wayland-DRM-lease-of-VR-HMDs.patch
+0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch
+0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch"
+    for p in $PATCH_SET; do
         if grep -q "Applying patch $p" "$LOG"; then
             echo "  OK: $p"
         else

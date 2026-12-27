@@ -42,23 +42,25 @@ else
 fi
 
 echo
-echo "=== the 4 project patches (90Hz fix included) ==="
+echo "=== the project patches (90Hz fix included) ==="
+# The patches this machine should have: the set chosen with install-patched-nvidia.sh ONLY=..., else all four.
+PATCH_SET="$(grep -E '^[0-9]{4}-.*\.patch$' /var/lib/reverb-g2/nvidia-patches 2>/dev/null)"
+[ -n "$PATCH_SET" ] || PATCH_SET="0001-nvkms-VESA-DisplayID-DSC-VSDB-spec-correctness-fixes.patch
+0002-nvkms-nvidia-drm-enable-Wayland-DRM-lease-of-VR-HMDs.patch
+0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch
+0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch"
 DKMS_CONF="/usr/src/nvidia-$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)/dkms.conf"
 MISSING=0
-for p in \
-    "0001-nvkms-VESA-DisplayID-DSC-VSDB-spec-correctness-fixes.patch" \
-    "0002-nvkms-nvidia-drm-enable-Wayland-DRM-lease-of-VR-HMDs.patch" \
-    "0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch" \
-    "0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch"; do
+for p in $PATCH_SET; do
     grep -q "$p" "$DKMS_CONF" 2>/dev/null || MISSING=1
 done
 if [ -f "$DKMS_CONF" ] && [ "$MISSING" = 0 ]; then
-    echo "  READY: all 4 PATCH[] lines present in $DKMS_CONF."
+    echo "  READY: the $(echo "$PATCH_SET" | wc -l) expected PATCH[] line(s) are in $DKMS_CONF."
 else
     echo "  NOT READY: $DKMS_CONF missing or missing patch lines. See docs/04-lab-90hz.md."
     echo "  -> DO NOT 'apt-get install --reinstall nvidia-kernel-open-dkms' to fix this --"
     echo "     that restores Debian's stock dkms.conf and DELETES these lines. Re-run"
-    echo "     'bootstrap-lab.sh patch-nv' instead."
+    echo "     'sudo scripts/install-patched-nvidia.sh' instead."
     FAIL=1
 fi
 
