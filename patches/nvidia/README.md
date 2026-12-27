@@ -6,8 +6,7 @@ Four patches for the `nvidia-kernel-open-dkms` 595-series package.
 compiles, installs through DKMS and loads on **595.71.05** and on **595.112.07** (applied,
 built and loaded on 2026-12-09, `docs/153-nvidia-patch-loss-2026-11-18.md`). Physical
 verification differs: 595.71.05 was checked in the headset at 90 Hz (`docs/19`);
-**595.112.07 has not been re-verified physically yet** (the `scripts/verify-bpc.sh` byte-18
-check plus a human looking at the panel at 90 Hz is still pending). On **595.112.13** `0004` was
+595.112.07 was never re-verified physically and has been superseded. On **595.112.13** `0004` was
 installed alone (2026-12-27, X11, Monado): the headset reports 90 Hz and 8 bits with the backlight on, against no
 backlight at 90 Hz and 6 bits at 60 Hz before it; worn the same day, good image. It does not apply to
 615 and later (`0001`, `0002` and `0004` fail there); the 615 port is described below.
@@ -34,9 +33,24 @@ The original CREATE_LEASE hook leaked one `drm_master` reference per lease and h
 595.71.05 on kernel 6.12, installed on the rig on 2026-10-13, 6/6 lease cycles passed and a
 worn check showed a 90 Hz panel. PR #1275 (the 615 port) still carries the old hook. The 0004 bpc fix was also ported to 615.71.09: that driver moved the DP 6-bpc clamp into `nvDpyGetOutputColorFormatInfo()` and added `GetMaxOutputColorBpc()`, which returns 8 for an undefined EDID depth; the fix is the same guard in the new place (`if (info->input.u.digital.bpc != 0 && info->input.u.digital.bpc < 8)`). The 615 port is compile-tested only; the runtime proof is the 595.71.05 test in `docs/19`. Still
 open: a lessee that exits without REVOKE_LEASE leaves its head's `lesseeFlipPermissive` set;
-clearing it needs the `master_drop` path, which this change does not touch.
+clearing it needs the `master_drop` path, which this change does not touch. A second review (2026-12-27, by code reading, not
+reproduced) adds that while it is set the exception in `nvCheckLayerPermissions()` is not tied to the lessee: any process that
+can open `/dev/nvidia-modeset` may flip on that head. **If you only need 90 Hz on X11, install `0004` alone.**
 
 ## Delivery
+
+`0004` alone is enough for 90 Hz on X11 with Monado (595.112.13, worn 2026-12-27). Point `PATCH_DIR` at a directory that holds only
+that file:
+
+```
+mkdir ~/nv-0004 && cp patches/nvidia/0004-*.patch ~/nv-0004/
+PATCH_DIR=~/nv-0004 scripts/install-patched-nvidia.sh --check
+sudo env PATCH_DIR=$HOME/nv-0004 scripts/install-patched-nvidia.sh
+```
+
+A Wayland DRM lease still needs `0002`. The installer refuses to go from one set of patches to another unless `RESET_PATCHES=1`.
+With the patch the desktop can light the headset as an ordinary 90 Hz monitor; switch that output off before starting Monado
+(`xrandr --output DP-0 --off`), or it cannot take the display.
 
 To (re)apply the series to the installed driver, run `sudo scripts/install-patched-nvidia.sh`
 (root, by hand; it dry-runs each patch, edits `dkms.conf` only if it has no `PATCH[]` lines,

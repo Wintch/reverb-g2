@@ -1,8 +1,8 @@
-From 76d71a8085a9eef551b27c2dd5cc151b8738af88 Mon Sep 17 00:00:00 2001
+From e6204fbd34088602d6f57c3fca12c0295cebd723 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Thu, 13 Aug 2026 20:41:14 -0300
-Subject: [PATCH] vit: bound the optical flow input queue and drop the oldest
- frame, not the newest
+Subject: [PATCH 02/21] vit: bound the optical flow input queue and drop the
+ oldest frame, not the newest
 
 With the optical flow slower than the camera (measured on a G2 rig 2026-08-13:
 ~26 fps processed vs 30 fps in, at every thread count tried), input_img_queue's
@@ -34,7 +34,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
  1 file changed, 30 insertions(+), 1 deletion(-)
 
 diff --git a/src/vit/vit_tracker.cpp b/src/vit/vit_tracker.cpp
-index 5be3270..e1c37be 100644
+index 77eacc8..1d61382 100644
 --- a/src/vit/vit_tracker.cpp
 +++ b/src/vit/vit_tracker.cpp
 @@ -120,6 +120,7 @@ struct Tracker::Implementation {
@@ -61,7 +61,7 @@ index 5be3270..e1c37be 100644
      vio = VioEstimatorFactory::getVioEstimator(vio_config, calib, constants::g, true, use_double);
      imu_data_queue = &vio->imu_data_queue;
      ASSERT_(imu_data_queue != nullptr);
-@@ -509,7 +519,26 @@ struct Tracker::Implementation {
+@@ -518,7 +528,26 @@ struct Tracker::Implementation {
      if (i == cam_count - 1) {
        partial_frame->addTime("frames_read");
        partial_frame->addTime("frames_pushed");

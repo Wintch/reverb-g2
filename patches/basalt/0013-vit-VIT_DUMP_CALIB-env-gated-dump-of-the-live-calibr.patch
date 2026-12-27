@@ -1,8 +1,8 @@
-From 2b3518c29fce42b29389aaa7133f0b939c16017b Mon Sep 17 00:00:00 2001
+From fb34a62b373fdd90b945f915802ff6870b0fea94 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Thu, 27 Aug 2026 11:35:41 -0300
-Subject: [PATCH] vit: VIT_DUMP_CALIB -- env-gated dump of the live calibration
- as a Basalt JSON (for offline replay)
+Subject: [PATCH 13/21] vit: VIT_DUMP_CALIB -- env-gated dump of the live
+ calibration as a Basalt JSON (for offline replay)
 
 The calibration Basalt actually runs with (cameras + IMU, as pushed by the host through
 add_camera_calibration/add_imu_calibration -- on this project, Monado's WMR driver from the
@@ -25,7 +25,7 @@ Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
  1 file changed, 21 insertions(+)
 
 diff --git a/src/vit/vit_tracker.cpp b/src/vit/vit_tracker.cpp
-index 6dbfc55..eea4e99 100644
+index c1e0eb1..e784524 100644
 --- a/src/vit/vit_tracker.cpp
 +++ b/src/vit/vit_tracker.cpp
 @@ -57,6 +57,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

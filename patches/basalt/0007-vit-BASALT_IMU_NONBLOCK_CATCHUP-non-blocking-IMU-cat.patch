@@ -1,7 +1,7 @@
-From 737233fd8b8dcb705d053a5059ebcdcc5f583138 Mon Sep 17 00:00:00 2001
+From 8d12a27f0040a3244fe9f5713335b5249c81b3fe Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Mon, 17 Aug 2026 02:21:18 -0300
-Subject: [PATCH 7/8] vit: BASALT_IMU_NONBLOCK_CATCHUP -- non-blocking IMU
+Subject: [PATCH 07/21] vit: BASALT_IMU_NONBLOCK_CATCHUP -- non-blocking IMU
  catch-up to stop the SLAM collapse
 
 Root cause (docs/39, T192-T195): processImu() integrates IMU up to the image timestamp with a
@@ -15,10 +15,10 @@ a drift A/B; flip the default once confirmed (collapse gone + drift OK).
  1 file changed, 15 insertions(+), 2 deletions(-)
 
 diff --git a/include/basalt/optical_flow/frame_to_frame_optical_flow.h b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-index b8e17e8..78ccc9c 100644
+index 77bf276..33baf75 100644
 --- a/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 +++ b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-@@ -182,9 +182,22 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -184,9 +184,22 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
  
      if (input_imu_queue.empty()) return pim;
  
@@ -42,7 +42,7 @@ index b8e17e8..78ccc9c 100644
        if (sample == nullptr) return false;
  
        // Calibrate sample
-@@ -208,7 +221,7 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -210,7 +223,7 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
  
      while (data->t_ns <= curr_t_ns) {
        pim.integrate(*data, accel_cov, gyro_cov);

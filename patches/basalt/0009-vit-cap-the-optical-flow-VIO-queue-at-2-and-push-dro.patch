@@ -1,7 +1,7 @@
-From ae697f92d9b01688750440d60e76810865c411d5 Mon Sep 17 00:00:00 2001
+From d3912c039ced1669d6c0eb5b8973b305fe3ab148 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Mon, 17 Aug 2026 04:55:24 -0300
-Subject: [PATCH] vit: cap the optical-flow->VIO queue at 2 and push
+Subject: [PATCH 09/21] vit: cap the optical-flow->VIO queue at 2 and push
  drop-oldest (BASALT_VISION_NONBLOCK)
 
 The stock vision_data_queue capacity of 10 is the third and last blocking latency
@@ -27,7 +27,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
  3 files changed, 43 insertions(+), 2 deletions(-)
 
 diff --git a/include/basalt/optical_flow/frame_to_frame_optical_flow.h b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-index c3f2271..8ab5942 100644
+index 0845d96..d7c731a 100644
 --- a/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 +++ b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 @@ -95,7 +95,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
@@ -40,7 +40,7 @@ index c3f2271..8ab5942 100644
    using OpticalFlowBase::patch_coord;
    using OpticalFlowBase::predicted_state;
    using OpticalFlowBase::processing_thread;
-@@ -339,7 +341,24 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -337,7 +339,24 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
  
      if (output_queue && frame_counter % config.optical_flow_skip_frames == 0) {
        transforms->input_images->addTime("frontend_keypoints_pushed");
@@ -66,7 +66,7 @@ index c3f2271..8ab5942 100644
      }
  
      if (of_log) {
-@@ -351,7 +370,7 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -349,7 +368,7 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
        double total_ms = std::chrono::duration<double, std::milli>(of_t1 - of_t0).count();
        double recall_ms = std::chrono::duration<double, std::milli>(of_rec1 - of_rec0).count();
        std::cout << "vit_of total_ms=" << total_ms << " recall_ms=" << recall_ms << " keypoints=" << nkp
@@ -76,10 +76,10 @@ index c3f2271..8ab5942 100644
  
      frame_counter++;
 diff --git a/include/basalt/optical_flow/optical_flow.h b/include/basalt/optical_flow/optical_flow.h
-index c4510cb..d90847f 100644
+index 56bf233..11bf8a7 100644
 --- a/include/basalt/optical_flow/optical_flow.h
 +++ b/include/basalt/optical_flow/optical_flow.h
-@@ -159,6 +159,10 @@ class OpticalFlowBase {
+@@ -176,6 +176,10 @@ class OpticalFlowBase {
    tbb::concurrent_queue<PoseVelBiasState<double>::Ptr> input_state_queue;
    tbb::concurrent_queue<LandmarkBundle::Ptr> input_lm_bundle_queue;
    tbb::concurrent_bounded_queue<OpticalFlowResult::Ptr>* output_queue = nullptr;
@@ -91,7 +91,7 @@ index c4510cb..d90847f 100644
    Eigen::MatrixXf patch_coord;
    double depth_guess = -1;
 diff --git a/src/vit/vit_tracker.cpp b/src/vit/vit_tracker.cpp
-index 71e38bb..c08a210 100644
+index cfec2cc..69fa44c 100644
 --- a/src/vit/vit_tracker.cpp
 +++ b/src/vit/vit_tracker.cpp
 @@ -416,6 +416,24 @@ struct Tracker::Implementation {

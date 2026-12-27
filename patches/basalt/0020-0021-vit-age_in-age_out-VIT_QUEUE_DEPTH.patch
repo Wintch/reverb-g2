@@ -1,15 +1,15 @@
-From 9c4b60db89687656dcf6dc66578f4f0072cad18e Mon Sep 17 00:00:00 2001
+From 62802f5d41f07b59897c2bfdaeea1dcb5263533b Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Fri, 28 Aug 2026 18:48:17 -0300
-Subject: [PATCH] vit: age_in_ms/age_out_ms on the collapse-log lines (0020) +
- VIT_QUEUE_DEPTH for both live queues (0021, default 2)
+Subject: [PATCH 20/21] vit: age_in_ms/age_out_ms on the collapse-log lines
+ (0020) + VIT_QUEUE_DEPTH for both live queues (0021, default 2)
 
 ---
  src/vit/vit_tracker.cpp | 31 +++++++++++++++++++++++++++----
  1 file changed, 27 insertions(+), 4 deletions(-)
 
 diff --git a/src/vit/vit_tracker.cpp b/src/vit/vit_tracker.cpp
-index 3df298a..955d1fd 100644
+index ece1200..3999504 100644
 --- a/src/vit/vit_tracker.cpp
 +++ b/src/vit/vit_tracker.cpp
 @@ -446,7 +446,22 @@ struct Tracker::Implementation {
@@ -45,7 +45,7 @@ index 3df298a..955d1fd 100644
        // Drop-oldest on THIS queue is a measured negative result (2026-08-17, same night,
        // one relaunch later): the backend then only ever sees the newest survivor, frames
        // arrive ~400 ms apart, every one of them crosses the keyframe threshold, and the
-@@ -596,9 +611,14 @@ struct Tracker::Implementation {
+@@ -605,9 +620,14 @@ struct Tracker::Implementation {
                                 ? 0.0
                                 : std::chrono::duration<double, std::milli>(now - last_in).count();
            double ts_gap_ms = last_in_ts == 0 ? 0.0 : (double)(partial_frame->t_ns - last_in_ts) / 1e6;
@@ -61,7 +61,7 @@ index 3df298a..955d1fd 100644
            last_in = now;
            last_in_ts = partial_frame->t_ns;
          }
-@@ -689,9 +709,12 @@ struct Tracker::Implementation {
+@@ -698,9 +718,12 @@ struct Tracker::Implementation {
                               : std::chrono::duration<double, std::milli>(now - last_out).count();
          int64_t frame_ts = data->input_images->t_ns;
          double ts_gap_ms = last_out_ts == 0 ? 0.0 : (double)(frame_ts - last_out_ts) / 1e6;

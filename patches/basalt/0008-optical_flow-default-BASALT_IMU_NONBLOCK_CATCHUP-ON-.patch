@@ -1,7 +1,7 @@
-From 2a67f76f78964027792557a077c89af3a9354259 Mon Sep 17 00:00:00 2001
+From ef2250d6e0e83f66d953049d941194d1dc8cc513 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Mon, 17 Aug 2026 02:52:21 -0300
-Subject: [PATCH 8/8] optical_flow: default BASALT_IMU_NONBLOCK_CATCHUP ON
+Subject: [PATCH 08/21] optical_flow: default BASALT_IMU_NONBLOCK_CATCHUP ON
  (validated, no-op on healthy path)
 
 Validated over a >15 min turntable soak with zero collapse (canonical docs/39).
@@ -16,10 +16,10 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
  1 file changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/include/basalt/optical_flow/frame_to_frame_optical_flow.h b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-index 78ccc9c..c3f2271 100644
+index 33baf75..0845d96 100644
 --- a/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 +++ b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-@@ -188,8 +188,15 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -190,8 +190,15 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
      // of the arriving IMU, so this catch-up loop blocks for real-time IMU -- a self-sustaining stall.
      // Non-blocking integrates whatever is buffered and extends the last sample to curr_t_ns (the
      // "pretend last IMU happened now" step below), trading a little prediction accuracy for no stall.

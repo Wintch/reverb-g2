@@ -28,7 +28,7 @@ completely dark. Every failure documented here is invisible from above the drive
 conclusion based on logs, `xrandr`, or a reported framerate is worthless on this hardware —
 and this project produced four confidently wrong conclusions that were all reached that way.
 
-## What works today (2026-11)
+## What works today (2026-12)
 
 | Area | State |
 |---|---|
@@ -49,6 +49,9 @@ and this project produced four confidently wrong conclusions that were all reach
 - **90 Hz is solved** (2026-08-06) by `patches/nvidia/0004`. The panel flicker question is closed:
   60 Hz flickers on Windows too, and the flicker seen at 90 Hz had two software causes
   (`docs/112`).
+- **2026-12-27, on another machine** (RTX 3060 Ti, driver 595.112.13, X11, Monado in a container): `0004` alone gives a clean
+  90 Hz image, worn. In the same session the head tracker moved to Basalt `805c978`, with 20 ms from camera to pose
+  against 54 ms before (`docs/154`).
 - A full code review of the tooling and patches on 2026-10-12 (`docs/147`) found scripts that
   failed green and several real bugs. The fixes were built and verified on hardware
   (2026-10-13): the Monado camera teardown loop (8/8 clean), the NVIDIA 0002 lease hook

@@ -197,6 +197,8 @@ devices default to off or preserve upstream behaviour.
 
 ## Status 2026-12-26: upstream check (previous one: 2026-12-09)
 
+Checked again on 2026-12-27 with `scripts/upstream-sweep.sh`: nothing moved. The Basalt pin was moved to `805c978` that day (`docs/154`).
+
 Read-only; nothing pushed, posted or commented upstream. All "applies" results are text-level:
 nothing was built or run on a headset.
 

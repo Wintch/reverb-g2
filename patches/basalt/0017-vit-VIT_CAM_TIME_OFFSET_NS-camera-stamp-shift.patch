@@ -1,15 +1,15 @@
-From 39302665b9e0bb506f0bbd970bc1731360689f3b Mon Sep 17 00:00:00 2001
+From 193365f0aff71be4136fec4adbe523cb2a13524e Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Thu, 27 Aug 2026 18:04:53 -0300
-Subject: [PATCH] vit: VIT_CAM_TIME_OFFSET_NS -- shift camera frame stamps vs
- the IMU (offline sweep: -10 ms takes the yaw drift 0.96 -> 0.24 m)
+Subject: [PATCH 17/21] vit: VIT_CAM_TIME_OFFSET_NS -- shift camera frame
+ stamps vs the IMU (offline sweep: -10 ms takes the yaw drift 0.96 -> 0.24 m)
 
 ---
  src/vit/vit_tracker.cpp | 19 +++++++++++++++++--
  1 file changed, 17 insertions(+), 2 deletions(-)
 
 diff --git a/src/vit/vit_tracker.cpp b/src/vit/vit_tracker.cpp
-index eea4e99..3df298a 100644
+index e784524..ece1200 100644
 --- a/src/vit/vit_tracker.cpp
 +++ b/src/vit/vit_tracker.cpp
 @@ -101,6 +101,10 @@ using std::thread;
@@ -41,7 +41,7 @@ index eea4e99..3df298a 100644
      // VIT_DUMP_CALIB=<path> (reverb-g2 patch 0013, 2026-08-27): write the exact calibration this
      // tracker is about to run with -- cameras + IMU, already overwritten by whatever the host
      // (Monado's WMR driver) pushed through add_*_calibration above -- as a Basalt calibration
-@@ -534,7 +549,7 @@ struct Tracker::Implementation {
+@@ -543,7 +558,7 @@ struct Tracker::Implementation {
        partial_frame = make_shared<OpticalFlowInput>(cam_count);
        partial_frame->show_uimat = ui.get_mat_to_show();
  
@@ -50,7 +50,7 @@ index eea4e99..3df298a 100644
  
        // Initialize stats
        partial_frame->stats.enabled_exts = enabled_exts;
-@@ -548,7 +563,7 @@ struct Tracker::Implementation {
+@@ -557,7 +572,7 @@ struct Tracker::Implementation {
  
        if (enabled_exts.has_pose_features) { partial_frame->stats.features_per_cam.resize(cam_count); }
      } else {

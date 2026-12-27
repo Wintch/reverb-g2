@@ -25,7 +25,11 @@
 #     wrong; override with ALLOW_RUNNING_MISMATCH=1 if you know what you are doing)
 #   * copies the patches into the DKMS tree, then dry-runs each one on the pristine tree AND all
 #     of them in order on a throw-away copy (that is what DKMS does at build time)
-#   * dkms.conf gets PATCH[0..n] only when it has none (backup kept), so re-running is harmless
+#   * dkms.conf gets PATCH[0..n] only when it has none (backup kept), so re-running is harmless; if
+#     the build then fails or is interrupted those lines are taken out again, so that a later
+#     automatic DKMS build does not pick up patches that never passed here
+#   * refuses when dkms.conf lists a different set of patches than PATCH_DIR, more or fewer
+#     (RESET_PATCHES=1 replaces the list)
 #   * 'dkms build' first; 'dkms install' only if the build succeeded AND its make.log shows an
 #     'Applying patch' line for every patch AND '# exit code: 0'. A failed build leaves the
 #     installed module untouched.
@@ -33,7 +37,8 @@
 #     lab machines, so the initrd carries its own copy and would load the stale module at boot
 #   * never reboots, never unloads or loads a module, never touches services
 #   * already patched (dkms.conf + a good build log + an installed module for every target
-#     kernel, patch files identical to the repo's): says so and exits 0 without changing anything
+#     kernel that is the file DKMS built, patch files identical to the repo's): says so and exits 0
+#     without changing anything
 #
 # Environment (all optional):
 #   NV_VER=<ver>              driver version (default: installed nvidia-kernel-open-dkms; with
@@ -45,6 +50,7 @@
 #   ALL_KERNELS=1             also build+install for every other installed kernel that has
 #                             headers (default: only the running kernel; the rollback kernel
 #                             stays stock)
+#   RESET_PATCHES=1           dkms.conf lists other reverb-g2 patches than PATCH_DIR: replace the list
 #   FORCE=1                   rebuild and reinstall even if everything already looks patched
 #   ALLOW_RUNNING_MISMATCH=1  proceed when the running module is not the installed version
 #   TMPDIR=<dir>              scratch for the dry run (~130 MB; default /var/tmp, then /tmp)
@@ -151,9 +157,19 @@ dkms_installed() {   # $1 = kernel
 	[ -n "$DKMS_BIN" ] || return 1
 	"$DKMS_BIN" status 2>/dev/null | grep -F "$1" | grep -F "$NV_VER" | grep -q ': installed'
 }
-conf_complete() {   # every patch has a PATCH[] line in dkms.conf
-	local p
-	for p in "${PATCHES[@]}"; do grep '^[[:space:]]*PATCH\[' "$SRC/dkms.conf" | grep -qF "\"$p\"" || return 1; done
+conf_list() { sed -n 's/^[[:space:]]*PATCH\[[0-9]*\]="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "$SRC/dkms.conf"; }
+conf_complete() {   # dkms.conf lists exactly these patches: no more, no fewer
+	[ "$(conf_list | sort)" = "$(printf '%s\n' "${PATCHES[@]}" | sort)" ]
+}
+installed_is_built() {   # $1 = kernel: a run cut between build and install leaves a good log and the OLD module
+	local b i n=0
+	for b in "/var/lib/dkms/$DKMS_NAME/$NV_VER/$1/$ARCH/module/"*.ko*; do
+		[ -f "$b" ] || continue
+		i="/lib/modules/$1/updates/dkms/$(basename "$b")"
+		cmp -s "$b" "$i" || { echo "    $i is not the module DKMS built" >&2; return 1; }
+		n=$((n + 1))
+	done
+	[ "$n" -gt 0 ]
 }
 conf_count() { grep -c '^[[:space:]]*PATCH\[' "$SRC/dkms.conf"; }
 patches_current() {   # the copies DKMS will use are byte-identical to PATCH_DIR's
@@ -165,7 +181,7 @@ ALREADY=0
 if conf_complete && patches_current; then
 	ALREADY=1
 	for k in "${KERNELS[@]}"; do
-		log_ok "$k" && dkms_installed "$k" || { ALREADY=0; break; }
+		log_ok "$k" && dkms_installed "$k" && installed_is_built "$k" || { ALREADY=0; break; }
 	done
 fi
 
@@ -173,6 +189,15 @@ if [ "$ALREADY" = 1 ] && [ "$CHECK" = 0 ] && [ "${FORCE:-0}" != 1 ]; then
 	note "Already patched: dkms.conf lists all ${#PATCHES[@]} patches, the DKMS copies match $PATCH_DIR, and every target kernel (${KERNELS[*]}) has a good build installed. Nothing to do (FORCE=1 rebuilds anyway)."
 	echo "    To check what is on disk, in the initrd and LOADED: scripts/verify-patched-nvidia.sh"
 	exit 0
+fi
+
+# dkms.conf already patched with a different set: say which, and replace it only when asked to.
+if [ "$(conf_count)" -gt 0 ] && ! conf_complete; then
+	echo "    dkms.conf lists:  $(conf_list | paste -sd' ')" >&2
+	echo "    PATCH_DIR has:    ${PATCHES[*]}" >&2
+	[ "${RESET_PATCHES:-0}" = 1 ] || die "$SRC/dkms.conf lists a different set of patches. RESET_PATCHES=1 replaces that list with the ones in PATCH_DIR."
+	[ "$(conf_list | grep -c '^[0-9][0-9][0-9][0-9]-.*\.patch$')" = "$(conf_count)" ] \
+		|| die "$SRC/dkms.conf has PATCH[] lines that are not from this series; fix it by hand"
 fi
 
 # --- 3. Copy patches in (real run only), dry-run each --------------------------------------
@@ -231,7 +256,7 @@ if [ "$CHECK" = 1 ]; then
 	elif conf_complete; then
 		note "dkms.conf lists every patch. A real run would (re)build and install for: ${KERNELS[*]}"
 	elif [ "$(conf_count)" -gt 0 ]; then
-		die "dkms.conf has $(conf_count) PATCH[] lines but not one for every patch; a real run would refuse. Fix $SRC/dkms.conf by hand."
+		note "A real run would replace the $(conf_count) PATCH[] lines of dkms.conf (RESET_PATCHES=1), build and install for: ${KERNELS[*]}"
 	else
 		note "dkms.conf has no PATCH[] lines (STOCK tree). A real run would add PATCH[0..$((${#PATCHES[@]} - 1))], build and install for: ${KERNELS[*]}"
 	fi
@@ -239,12 +264,21 @@ if [ "$CHECK" = 1 ]; then
 	exit 0
 fi
 
-if [ "$(conf_count)" -gt 0 ]; then
-	conf_complete || die "dkms.conf has PATCH[] lines but not for every patch; fix $SRC/dkms.conf by hand"
+CONF_WAS=""
+undo_conf() {   # the build did not succeed: put back the dkms.conf this run found
+	[ -n "$CONF_WAS" ] && [ -f "$CONF_WAS" ] || return 0
+	cat "$CONF_WAS" > "$SRC/dkms.conf" && rm -f "$CONF_WAS" && echo "    $SRC/dkms.conf put back as it was before this run" >&2
+}
+trap 'rm -rf "$TMPD"; undo_conf' EXIT
+trap 'exit 130' INT TERM HUP
+if conf_complete; then
 	note "dkms.conf already has PATCH[] lines for every patch; leaving it alone"
 else
 	note "Adding PATCH[0..$((${#PATCHES[@]} - 1))] to $SRC/dkms.conf (backup: dkms.conf.stock-$NV_VER)"
-	[ -e "$SRC/dkms.conf.stock-$NV_VER" ] || cp -a "$SRC/dkms.conf" "$SRC/dkms.conf.stock-$NV_VER"
+	[ -e "$SRC/dkms.conf.stock-$NV_VER" ] || [ "$(conf_count)" -gt 0 ] || cp -a "$SRC/dkms.conf" "$SRC/dkms.conf.stock-$NV_VER"
+	CONF_WAS="$SRC/dkms.conf.before-run"
+	cp -a "$SRC/dkms.conf" "$CONF_WAS" || die "cannot copy $SRC/dkms.conf"
+	sed -i '/^[[:space:]]*PATCH\[/d' "$SRC/dkms.conf" || die "cannot edit $SRC/dkms.conf"
 	# make sure the file ends with a newline before appending
 	[ -z "$(tail -c1 "$SRC/dkms.conf")" ] || echo >> "$SRC/dkms.conf"
 	i=0
@@ -274,6 +308,9 @@ for k in "${KERNELS[@]}"; do
 	build_one "$k" || die "build/verification failed for $k. No module was installed for it."
 done
 
+[ -z "$CONF_WAS" ] || rm -f "$CONF_WAS"
+CONF_WAS=""   # built with these patches: keep the new dkms.conf from here on
+
 # --- 6. Install (only reached when every build above succeeded) ------------------------------
 for k in "${KERNELS[@]}"; do
 	note "dkms install $DKMS_NAME/$NV_VER for $k"
@@ -299,6 +336,10 @@ if [ -f "$VERIFY" ]; then
 else
 	echo "    (scripts/verify-patched-nvidia.sh not next to this script; skipping the post-install machine-code check)"
 fi
+
+MISSING=""
+for f in verify-patched-nvidia.sh verify-bpc.sh; do [ -f "$HERE/$f" ] || MISSING="$MISSING $f"; done
+[ -z "$MISSING" ] || echo "    not next to this script, take them from the repository:$MISSING"
 
 cat <<EOF
 

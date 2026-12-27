@@ -1,7 +1,7 @@
-From 696a02fdb509c44f46b34e4a91784e20a8f73b77 Mon Sep 17 00:00:00 2001
+From 851242ba6c7f8d00315ad7985b41383a991a5ec8 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Mon, 17 Aug 2026 05:03:16 -0300
-Subject: [PATCH] vit: blocking push into the capacity-2 vision queue;
+Subject: [PATCH 10/21] vit: blocking push into the capacity-2 vision queue;
  drop-oldest demoted to opt-in
 
 Measured on the very next relaunch (2026-08-17, lab G2, wearer active): with drop-oldest
@@ -20,7 +20,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
  1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/src/vit/vit_tracker.cpp b/src/vit/vit_tracker.cpp
-index c08a210..6dbfc55 100644
+index 69fa44c..c1e0eb1 100644
 --- a/src/vit/vit_tracker.cpp
 +++ b/src/vit/vit_tracker.cpp
 @@ -431,7 +431,17 @@ struct Tracker::Implementation {

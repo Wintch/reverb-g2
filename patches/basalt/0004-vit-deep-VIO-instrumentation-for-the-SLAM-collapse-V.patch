@@ -1,7 +1,7 @@
-From 2c62c54177ee48c261788f975d290664ba2472bf Mon Sep 17 00:00:00 2001
+From 768ed79863fb8971e4b6b76b4597cf1bd0d5902b Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Mon, 17 Aug 2026 01:37:38 -0300
-Subject: [PATCH 4/8] vit: deep VIO instrumentation for the SLAM collapse
+Subject: [PATCH 04/21] vit: deep VIO instrumentation for the SLAM collapse
  (VIT_COLLAPSE_LOG)
 
 Reproduced the T192-T195 pose-rate collapse on a second machine (KDE/X11/NVIDIA-550/60Hz,
@@ -18,7 +18,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
  1 file changed, 23 insertions(+)
 
 diff --git a/src/vi_estimator/sqrt_keypoint_vio.cpp b/src/vi_estimator/sqrt_keypoint_vio.cpp
-index 9d45fe1..480fe30 100644
+index 0c5c717..c544588 100644
 --- a/src/vi_estimator/sqrt_keypoint_vio.cpp
 +++ b/src/vi_estimator/sqrt_keypoint_vio.cpp
 @@ -47,6 +47,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
@@ -30,7 +30,7 @@ index 9d45fe1..480fe30 100644
  
  #include <tbb/blocked_range.h>
  #include <tbb/parallel_for.h>
-@@ -1641,14 +1643,35 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
+@@ -1644,14 +1646,35 @@ bool SqrtKeypointVioEstimator<Scalar_>::optimize() {
  template <class Scalar_>
  bool SqrtKeypointVioEstimator<Scalar_>::optimize_and_marg(const std::map<int64_t, int>& num_points_connected,
                                                            const std::unordered_set<KeypointId>& lost_landmaks) {

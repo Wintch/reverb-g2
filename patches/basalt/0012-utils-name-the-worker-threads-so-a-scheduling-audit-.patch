@@ -1,8 +1,8 @@
-From 7a0985833c6c2fc5fc3b10bb9d34f3ccce7ad802 Mon Sep 17 00:00:00 2001
+From 25bf8aa8a4e00d7bfc9c87a70fe96d1a6fd7dfc7 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Wed, 19 Aug 2026 20:15:42 -0300
-Subject: [PATCH] utils: name the worker threads, so a scheduling audit can
- tell them apart
+Subject: [PATCH 12/21] utils: name the worker threads, so a scheduling audit
+ can tell them apart
 
 A live RT audit of the running stack (reverb-g2 docs/19) could account for
 exactly three threads at SCHED_FIFO:99 and then stopped: every Basalt worker
@@ -21,19 +21,21 @@ Compiled in and present in the .so; runtime confirmation (ps -L on a live
 session) still pending -- it needs a headset.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+
+Ported to 805c978: upstream start() is already a lambda that sets finished = true after processingLoop(); set_thread_name("bslt-optflow") added inside it, the finished flag kept.
 ---
- include/basalt/optical_flow/optical_flow.h | 10 +++++-
+ include/basalt/optical_flow/optical_flow.h |  4 +++
  include/basalt/utils/thread_name.h         | 38 ++++++++++++++++++++++
  src/vi_estimator/sqrt_keypoint_vio.cpp     |  6 +++-
  src/vi_estimator/sqrt_keypoint_vo.cpp      |  6 +++-
- 4 files changed, 57 insertions(+), 3 deletions(-)
+ 4 files changed, 52 insertions(+), 2 deletions(-)
  create mode 100644 include/basalt/utils/thread_name.h
 
 diff --git a/include/basalt/optical_flow/optical_flow.h b/include/basalt/optical_flow/optical_flow.h
-index d90847f..b446f5c 100644
+index 11bf8a7..e1dbe61 100644
 --- a/include/basalt/optical_flow/optical_flow.h
 +++ b/include/basalt/optical_flow/optical_flow.h
-@@ -56,6 +56,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+@@ -59,6 +59,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  #include <basalt/calibration/calibration.hpp>
  #include <basalt/camera/stereographic_param.hpp>
  #include <basalt/utils/sophus_utils.hpp>
@@ -41,22 +43,16 @@ index d90847f..b446f5c 100644
  #include <vit_implementation_helper.hpp>
  #include "sophus/se3.hpp"
  
-@@ -132,7 +133,14 @@ class OpticalFlowBase {
+@@ -146,6 +147,9 @@ class OpticalFlowBase {
  
-   virtual void processingLoop() = 0;
- 
--  void start() { processing_thread.reset(new std::thread(&OpticalFlowBase::processingLoop, this)); }
-+  void start() {
-+    processing_thread.reset(new std::thread([this]() {
+   void start() {
+     processing_thread.reset(new std::thread([this]() {
 +      // Named so a scheduling audit can find the pipeline's most expensive stage by name
 +      // instead of by guessing which unnamed thread it is (see thread_name.h).
 +      set_thread_name("bslt-optflow");
-+      processingLoop();
-+    }));
-+  }
- 
-   virtual inline void drain_input_queues() {
-     while (!input_img_queue.empty()) {
+       processingLoop();
+       finished = true;
+     }));
 diff --git a/include/basalt/utils/thread_name.h b/include/basalt/utils/thread_name.h
 new file mode 100644
 index 0000000..c736eb4
@@ -102,7 +98,7 @@ index 0000000..c736eb4
 +
 +}  // namespace basalt
 diff --git a/src/vi_estimator/sqrt_keypoint_vio.cpp b/src/vi_estimator/sqrt_keypoint_vio.cpp
-index 480fe30..ca90705 100644
+index c544588..f768f59 100644
 --- a/src/vi_estimator/sqrt_keypoint_vio.cpp
 +++ b/src/vi_estimator/sqrt_keypoint_vio.cpp
 @@ -46,6 +46,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
@@ -113,7 +109,7 @@ index 480fe30..ca90705 100644
  #include <memory>
  #include <chrono>
  #include <cstdlib>
-@@ -365,7 +366,10 @@ void SqrtKeypointVioEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg_, c
+@@ -366,7 +367,10 @@ void SqrtKeypointVioEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg_, c
      std::cout << "Finished VIOFilter " << std::endl;
    };
  
@@ -126,7 +122,7 @@ index 480fe30..ca90705 100644
  
  template <class Scalar_>
 diff --git a/src/vi_estimator/sqrt_keypoint_vo.cpp b/src/vi_estimator/sqrt_keypoint_vo.cpp
-index 4253b58..da0413f 100644
+index b697951..34e2145 100644
 --- a/src/vi_estimator/sqrt_keypoint_vo.cpp
 +++ b/src/vi_estimator/sqrt_keypoint_vo.cpp
 @@ -45,6 +45,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
@@ -137,7 +133,7 @@ index 4253b58..da0413f 100644
  
  #include <tbb/blocked_range.h>
  #include <tbb/parallel_for.h>
-@@ -265,7 +266,10 @@ void SqrtKeypointVoEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg, con
+@@ -264,7 +265,10 @@ void SqrtKeypointVoEstimator<Scalar_>::initialize(const Eigen::Vector3d& bg, con
      std::cout << "Finished VIOFilter " << std::endl;
    };
  

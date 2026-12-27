@@ -1,8 +1,8 @@
-From a167e1b9163bb38ba8973431ad94f07c16f6786c Mon Sep 17 00:00:00 2001
+From 018213ad500c79b2d7023de32c964aac74c5813d Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Mon, 17 Aug 2026 02:04:16 -0300
-Subject: [PATCH 6/8] vit: time the optical-flow loop waits (pop + processImu)
- for the SLAM collapse
+Subject: [PATCH 06/21] vit: time the optical-flow loop waits (pop +
+ processImu) for the SLAM collapse
 
 processFrame (~10ms) and VIO opt/marg (~2ms) are both fast during the collapse, and keypoints
 are bounded -- so the ~600ms is in the loop's WAITS, not compute. processImu blocks popping IMU
@@ -14,10 +14,10 @@ processImu to confirm. Off by default (VIT_COLLAPSE_LOG).
  1 file changed, 16 insertions(+)
 
 diff --git a/include/basalt/optical_flow/frame_to_frame_optical_flow.h b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-index 53bdc73..b8e17e8 100644
+index 27adc19..77bf276 100644
 --- a/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 +++ b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-@@ -127,8 +127,16 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -129,8 +129,16 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
      using std::make_shared;
      OpticalFlowInput::Ptr img;
  
@@ -34,7 +34,7 @@ index 53bdc73..b8e17e8 100644
  
        if (img == nullptr) {
          if (output_queue) output_queue->push(nullptr);
-@@ -148,13 +156,21 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -150,13 +158,21 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
          latest_state = make_shared<PoseVelBiasState<double>>(*predicted_state);
        }
  

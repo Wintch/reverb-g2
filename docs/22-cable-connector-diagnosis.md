@@ -797,3 +797,10 @@ Two follow-ons:
   **stale DRM lease** case (step 4 point 4), not a hardware fault: Monado's compositor does not
   re-lease a connector because the panel woke via a HID command it did not issue. Fix: kill
   `monado-service` + `rm -f /run/user/1000/monado_comp_ipc` + relaunch fresh.
+
+## 2026-12-27: same controller, different port
+
+On the host of `docs/154` (USB controller `07:00.3`, CPU-fed) ports 2 and 3 gave only the USB 3 branch (2 of 5 devices at best).
+Port 1 of the same controller gave 5 of 5 at once, with the USB-C plug in the same orientation. So a CPU-fed port is not enough
+by itself: try the other ports of that controller before touching the visor end or the orientation. In the worn run that followed
+the USB 2 branch still dropped 1.07 times per minute, 6 of 7 times with the headset at rest, as before on this unit.

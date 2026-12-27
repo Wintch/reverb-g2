@@ -72,6 +72,8 @@
     "config.mapper_use_factors": true,
     "config.mapper_use_lm": true,
     "config.mapper_lm_lambda_min": 1e-32,
-    "config.mapper_lm_lambda_max": 1000.0
+    "config.mapper_lm_lambda_max": 1000.0,
+    "config.optical_flow_min_update": 0.01,
+    "config.vio_min_cost_decrease": 0.01
   }
 }

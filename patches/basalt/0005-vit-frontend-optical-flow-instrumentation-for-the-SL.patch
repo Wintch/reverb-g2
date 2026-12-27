@@ -1,8 +1,8 @@
-From 63cf1ffb6860f06406f0d274fd88a9670e13c5c5 Mon Sep 17 00:00:00 2001
+From 9455bd89513da8f2c27ab02e62b8347cca5fbca7 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Mon, 17 Aug 2026 01:53:20 -0300
-Subject: [PATCH 5/8] vit: frontend (optical-flow) instrumentation for the SLAM
- collapse (VIT_COLLAPSE_LOG)
+Subject: [PATCH 05/21] vit: frontend (optical-flow) instrumentation for the
+ SLAM collapse (VIT_COLLAPSE_LOG)
 
 The pose-rate collapse is upstream of the VIO backend (opt/marg stay ~2ms with bounded
 state, second-validated 2026-08-17) -- it is in the optical-flow frontend. Time processFrame
@@ -11,16 +11,18 @@ are 'never getting deleted' per the TODO in addPoints, and grow unbounded when r
 One run pins whether it is the recall/patches leak or another frontend stage. Off by default.
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
+
+Ported to 805c978: upstream changed the include block of frame_to_frame_optical_flow.h; <chrono>/<cstdlib>/<iostream> re-added after landmark_database.h, code hunks unchanged.
 ---
  .../frame_to_frame_optical_flow.h             | 30 +++++++++++++++++++
  1 file changed, 30 insertions(+)
 
 diff --git a/include/basalt/optical_flow/frame_to_frame_optical_flow.h b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-index 87675bd..53bdc73 100644
+index d180ebf..27adc19 100644
 --- a/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 +++ b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 @@ -54,6 +54,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- #include <basalt/utils/keypoints.h>
+ #include <basalt/utils/tuning.h>
  #include <basalt/vi_estimator/landmark_database.h>
  
 +#include <chrono>
@@ -30,7 +32,7 @@ index 87675bd..53bdc73 100644
  namespace basalt {
  
  /// Unlike PatchOpticalFlow, FrameToFrameOpticalFlow always tracks patches
-@@ -207,6 +211,18 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -209,6 +213,18 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
  
      const size_t num_cams = getNumCams();
  
@@ -49,7 +51,7 @@ index 87675bd..53bdc73 100644
      if (t_ns < 0) {
        t_ns = curr_t_ns;
  
-@@ -276,7 +292,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -274,7 +290,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
  
        for (size_t i = 0; i < num_cams; i++) updateCellCounts(i);
  
@@ -59,7 +61,7 @@ index 87675bd..53bdc73 100644
        transforms->input_images->addTime("frontend_recall_ended");
        addPoints();
        filterPoints();
-@@ -288,6 +306,18 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -286,6 +304,18 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
        output_queue->push(transforms);
      }
  

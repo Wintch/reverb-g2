@@ -4,16 +4,18 @@ Basalt is the VIT/SLAM implementation loaded for 6DoF head tracking
 (`VIT_SYSTEM_LIBRARY_PATH=~/vr/basalt/build/libbasalt.so`, set by
 `scripts/jack-in-wayland.sh <mode> 6dof`).
 
-Base: `df6e970c8da7636eb401a09e3317fbeaaf829b9a`. `bootstrap-lab.sh sources` applies the 21
+Base: `805c978dc317c76d6a986febd0e698d266950ff8` (2026-12-25; `df6e970` until 2026-12-27). `bootstrap-lab.sh sources` applies the 21
 files listed in `applies-on-base.txt` (22 patches, since `0020-0021` is one file). The build is
 `cmake --preset library`, which produces `libbasalt.so` without the Pangolin UI, so `SLAM_UI=1`
 does nothing. After a build, check that `libbasalt.so` exists: a failed configure can leave a
 directory that looks built.
 
-Upstream `805c978` (2026-12-25) is much faster; a port of this series to it is measured but not adopted, see
-`docs/154-basalt-805c978-evaluation-2026-12-26.md`.
+The move to this base was measured offline, in real time and worn: camera-to-pose latency 20 ms against 54 ms in the headset,
+equal accuracy, see `docs/154-basalt-805c978-evaluation-2026-12-26.md`.
 
-0022 is Mateo de Mayo's upstream fix from `mateosss/efix`, author preserved.
+**This base refuses a pipeline configuration without `config.optical_flow_min_update` and
+`config.vio_min_cost_decrease`** (it throws on load). The configurations in `scripts/` have both at 0.01, the upstream default;
+add them to your own files. To go back, check out the commit of this repository before the move.
 
 | # | What |
 |---|---|
@@ -34,7 +36,8 @@ Upstream `805c978` (2026-12-25) is much faster; a port of this series to it is m
 | 0018 | `prunePatches()` no longer scans all of `patch_last_seen` |
 | 0019 | Per-stage timing on the `vit_of` log line (with `VIT_COLLAPSE_LOG=1`) |
 | 0020-0021 | `age_in_ms` / `age_out_ms` on the collapse-log lines; `VIT_QUEUE_DEPTH` sets both live queues (default 2). Known caveat: the ages are biased by `VIT_CAM_TIME_OFFSET_NS` when it is non-zero |
-| 0022 | Fixes the multi-camera essential-constraint index (cameras 2 and 3 were checked against camera 1's extrinsic). The G2 has four cameras. Not on upstream `main` at 2026-10-18 |
+| 0022 | Gone: the multi-camera essential-constraint fix is upstream since `6092715` |
+| 0023 | Shutdown hang: the drop-oldest loop of 0002 could throw away the null frame that ends the optical-flow thread. Pinned to one core, 15 of 22 runs hung before and 0 of 22 after |
 
 ## Why the detection settings matter
 

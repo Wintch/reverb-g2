@@ -1,0 +1,82 @@
+From 1accf4aebde3ccb6314d62c7583062109426b759 Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:25:49 -0300
+Subject: [PATCH 21/21] vit: never drop the shutdown sentinel from the input
+ image queue
+
+push_frame's drop-oldest loop (0002) could pop the nullptr that finalize() and
+stop() push to end the optical flow thread. When the tracker is slower than the
+camera at shutdown, the thread then never exits: 805c978's stop() waits for it
+forever, and on the old base the destructor did. Stop accepting frames, under a
+mutex, before the first sentinel is pushed.
+
+Tested with a VIT harness that replays a G2 recording in real time and keeps
+pushing camera frames during stop, pinned to one core: 15 of 22 runs hung
+before, 0 of 22 after. The harness also covers destroy.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/vit/vit_tracker.cpp | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/vit/vit_tracker.cpp b/src/vit/vit_tracker.cpp
+index 3999504..875413c 100644
+--- a/src/vit/vit_tracker.cpp
++++ b/src/vit/vit_tracker.cpp
+@@ -59,6 +59,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #include <chrono>
+ #include <fstream>
+ #include <memory>
++#include <mutex>
+ #include <string>
+ #include <thread>
+ 
+@@ -145,6 +146,10 @@ struct Tracker::Implementation {
+ 
+   // Queues
+   std::atomic<bool> running = false;
++  // reverb-g2 0023: once stopping is set, under input_mutex, push_frame no longer touches the image
++  // queue, so its drop-oldest loop cannot throw away the nullptr that ends the optical flow thread.
++  std::mutex input_mutex;
++  bool stopping = false;
+   tbb::concurrent_bounded_queue<PoseVelBiasState<double>::Ptr> out_state_queue;
+   tbb::concurrent_bounded_queue<PoseVelBiasState<double>::Ptr> monado_out_state_queue;
+   tbb::concurrent_bounded_queue<OpticalFlowInput::Ptr> *image_data_queue = nullptr;  // Invariant: not null after ctor
+@@ -513,6 +518,10 @@ struct Tracker::Implementation {
+   }
+ 
+   void start() {
++    {
++      std::lock_guard<std::mutex> lock(input_mutex);
++      stopping = false;
++    }
+     running = true;
+     vio->initialize(Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero());
+ 
+@@ -544,7 +553,11 @@ struct Tracker::Implementation {
+     opt_flow_ptr->maybe_join();
+   }
+ 
+-  void finalize() const {
++  void finalize() {
++    {
++      std::lock_guard<std::mutex> lock(input_mutex);
++      stopping = true;
++    }
+     // Only the OpticalFlow gets started by initialize, finish it with this
+     image_data_queue->push(nullptr);
+   }
+@@ -644,8 +657,9 @@ struct Tracker::Implementation {
+         // the frames that do get through age in the queue as pure latency. Dropping the
+         // OLDEST here keeps the same effective frame rate but always hands the frontend the
+         // freshest image there is.
++        std::lock_guard<std::mutex> lock(input_mutex);
+         OpticalFlowInput::Ptr dropped;
+-        while (!image_data_queue->try_push(partial_frame)) {
++        while (!stopping && !image_data_queue->try_push(partial_frame)) {
+           if (image_data_queue->try_pop(dropped)) {
+             if (++input_frames_dropped % 300 == 0) {
+               std::cout << "vit: input_img_queue dropped " << input_frames_dropped
+-- 
+2.47.3
+

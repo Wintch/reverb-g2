@@ -1,7 +1,7 @@
-From 662e3cb635223ff34c610fb42313072824da8704 Mon Sep 17 00:00:00 2001
+From 49cd237c5ae73df9de561663d83fa51dd37804e6 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Thu, 27 Aug 2026 20:36:19 -0300
-Subject: [PATCH] optical_flow: prunePatches -- only stamp ids that own a
+Subject: [PATCH 18/21] optical_flow: prunePatches -- only stamp ids that own a
  patch; drops the every-30-frames full scan of patch_last_seen
 
 ---
@@ -9,10 +9,10 @@ Subject: [PATCH] optical_flow: prunePatches -- only stamp ids that own a
  1 file changed, 13 insertions(+), 9 deletions(-)
 
 diff --git a/include/basalt/optical_flow/frame_to_frame_optical_flow.h b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-index 5534219..a6ad57e 100644
+index a81492a..03b457c 100644
 --- a/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 +++ b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-@@ -687,10 +687,18 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -693,10 +693,18 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
      }();
      if (grace <= 0) return;
      const int64_t now = static_cast<int64_t>(frame_counter);
@@ -33,7 +33,7 @@ index 5534219..a6ad57e 100644
  
      // reverb-g2 0016: amortize the sweep. The first version erased the whole map once every 30
      // frames; measured live (K soak on 0015), every one of those frames cost ~88 ms against
-@@ -716,13 +724,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -722,13 +730,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
          }
        }
      }

@@ -1,8 +1,8 @@
-From cfb90a143d20c1e2984603aff1ea0a6f18c68ada Mon Sep 17 00:00:00 2001
+From 31e32c14ec10575941cb73e6d27526a1349f0c1e Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Thu, 27 Aug 2026 12:16:20 -0300
-Subject: [PATCH] optical_flow: bound the recall patch map (prunePatches) --
- recall was an 18 GB/3 min leak
+Subject: [PATCH 14/21] optical_flow: bound the recall patch map (prunePatches)
+ -- recall was an 18 GB/3 min leak
 
 addPointsForCamera() saves a pyramid patch for EVERY newly detected keypoint when
 optical_flow_recall_enable is on, and nothing ever erased them ("TODO: Patches are never
@@ -27,10 +27,10 @@ Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
  1 file changed, 51 insertions(+), 1 deletion(-)
 
 diff --git a/include/basalt/optical_flow/frame_to_frame_optical_flow.h b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-index 8ab5942..6d3e0d5 100644
+index d7c731a..62b98af 100644
 --- a/include/basalt/optical_flow/frame_to_frame_optical_flow.h
 +++ b/include/basalt/optical_flow/frame_to_frame_optical_flow.h
-@@ -336,6 +336,7 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -334,6 +334,7 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
        transforms->input_images->addTime("frontend_recall_ended");
        addPoints();
        filterPoints();
@@ -38,7 +38,7 @@ index 8ab5942..6d3e0d5 100644
        transforms->input_images->addTime("frontend_filter_ended");
      }
  
-@@ -625,7 +626,12 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -631,7 +632,12 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
        if (config.optical_flow_recall_num_points_cell)
          if (getCellCount(proj_pos, cam_id) >= config.optical_flow_detection_num_points_cell) continue;
  
@@ -52,7 +52,7 @@ index 8ab5942..6d3e0d5 100644
        Eigen::AffineCompact2f curr_pose = proj_pose;
        bool valid = trackPointFromPyrPatch(pyramid->at(cam_id), lm_patch, curr_pose);
        if (!valid) continue;
-@@ -659,6 +665,47 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -665,6 +671,47 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
      for (size_t i = 0; i < max_cams; i++) recallPointsForCamera(i);
    }
  
@@ -100,7 +100,7 @@ index 8ab5942..6d3e0d5 100644
    Keypoints addPointsForCamera(size_t cam_id) {
      KeypointsData kd;  // Detected new points
      detectKeypointsWithCells(pyramid->at(cam_id).lvl(0), kd, cells.at(cam_id), config.optical_flow_detection_grid_size,
-@@ -836,6 +883,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
+@@ -842,6 +889,9 @@ class FrameToFrameOpticalFlow final : public OpticalFlowTyped<Scalar, Pattern> {
    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
   private:
    Eigen::aligned_unordered_map<KeypointId, Eigen::aligned_vector<PatchT>> patches;

@@ -1,8 +1,8 @@
-From b3ebbe5c27df82ef9894e0c00a64c1f3b26a1018 Mon Sep 17 00:00:00 2001
+From 7c8b4b0261cf23131493118e0f8fd42544736903 Mon Sep 17 00:00:00 2001
 From: brunduk <nikolai.viktorovich@gmail.com>
 Date: Wed, 12 Aug 2026 10:38:12 -0300
-Subject: [PATCH] vit: Make --cam-calib optional, and bound the output queue in
- every path
+Subject: [PATCH 01/21] vit: Make --cam-calib optional, and bound the output
+ queue in every path
 
 Two independent changes to the VIT tracker entry point, both found while
 bringing up a Reverb G2 (4 fisheye cameras) through Monado.
@@ -31,7 +31,7 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
  1 file changed, 18 insertions(+), 3 deletions(-)
 
 diff --git a/src/vit/vit_tracker.cpp b/src/vit/vit_tracker.cpp
-index d85e81d..5be3270 100644
+index 963da47..77eacc8 100644
 --- a/src/vit/vit_tracker.cpp
 +++ b/src/vit/vit_tracker.cpp
 @@ -168,6 +168,14 @@ struct Tracker::Implementation {

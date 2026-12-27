@@ -244,7 +244,7 @@ do_sources() {
 
 	echo "### Basalt (SLAM)"
 	clone_at https://gitlab.freedesktop.org/mateosss/basalt.git basalt \
-		df6e970c8da7636eb401a09e3317fbeaaf829b9a || return 1
+		805c978dc317c76d6a986febd0e698d266950ff8 || return 1
 	git -C basalt submodule update --init --recursive || return 1
 	apply_series basalt basalt || return 1
 
