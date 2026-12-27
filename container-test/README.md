@@ -9,6 +9,7 @@ service. Steps 2 and 3 have never run with the real headset in a container.
 | Step | Command | Adds to the previous one | Passes when |
 |---|---|---|---|
 | 1 | `gpu` | the GPU (CDI) | `finished rc=0` (it needs `EXPECT_GPU`, default "RTX 3060 Ti", to be the card Monado selected), a `poses:` line, and `RESULT live` for old and new if `/data/rec` holds a recording |
+| 1b | `scene-null.sh 20` (below) | nothing | `finished rc=0`: the real scene was drawn on the card, into no display |
 | 2 | `sensors 40` | the headset's USB devices and hidraw nodes | `with tracked position` above 0 for old and new, and a latency line for each |
 | 3 | `display 60`, then `ab 120` | the video output | a person sees the scene; nothing else proves it |
 
@@ -17,6 +18,9 @@ Order: plug the headset in, `prep`, then per step `create`, `docker start -a rev
 reverb-prueba`; `cookie` before step 3; `clean` at the end. After a reboot run `prep` again. With `RUN=1`, `create`
 refuses if `check` finds a problem or the cookie is missing.
 `make-context.sh <dir>` gathers the binaries for the Dockerfile; `COMMITS` and `SHA256SUMS` there say what they are.
+
+Step 1b needs no headset either: copy `scene-null.sh` to `/data` and create it with the same limits as step 1:
+`./host.sh create gpu | sed 's|--name reverb-prueba |&--entrypoint bash |; s| gpu *$| /data/scene-null.sh 20|'`
 
 ## Limits in every step
 
