@@ -1,9 +1,9 @@
 # Headset test container
 
-Purpose: compare the current and the new Basalt (`docs/154`) with a worn Reverb G2 on a shared GPU host, giving
+Purpose: compare two Basalt versions, "old" (`df6e970`, the pin until 2026-12-27) and "new" (`805c978`, the pin since), with a worn Reverb G2 on a shared GPU host, giving
 the container as little access as each step needs. For: whoever runs the test and whoever owns that host.
-Status (2026-12-27, RTX 3060 Ti, NVIDIA 595.112.13, CDI): all steps pass with the real headset, and the blind
-comparison was worn and moving at 90 Hz (`docs/154`). The first runs with the headset found four faults in `vr.sh`, all fixed: it read Monado's log
+Status (2026-12-27, RTX 3060 Ti, NVIDIA 595.112.13, CDI): all steps pass with the real headset. The blind
+comparison was run at 90 Hz; of its four rounds only the first two, one per version, were worn and moving (`docs/154`). The first runs with the headset found four faults in `vr.sh`, all fixed: it read Monado's log
 before Monado had chosen the headset; it looked for the display in `/sys/class/drm`, which this driver leaves empty
 under X11; it skipped the wake-up when X still listed the output of the previous round; and it accepted a scene that
 Monado had drawn in a desktop window. A step 3 run now fails unless Monado reports the headset's own display mode.
@@ -17,7 +17,7 @@ Worn on 2026-12-27: good image. Side effect of the patch: the desktop can now li
 
 | Step | Command | Adds to the previous one | Passes when |
 |---|---|---|---|
-| 1 | `gpu` | the GPU (CDI) | `finished rc=0` (it needs `EXPECT_GPU`, default "RTX 3060 Ti", to be the card Monado selected), a `poses:` line, and `RESULT live` for old and new if `/data/rec` holds a recording |
+| 1 | `gpu` | the GPU (CDI) | `finished rc=0` (it needs `EXPECT_GPU`, default "RTX 3060 Ti", to be the card Monado selected), a `poses:` line, and `RESULT live` for old and new if `/data/rec` holds a recording and its `calib.json` (below) |
 | 1b | `scene-null.sh 20` (below) | nothing | `finished rc=0`: the real scene was drawn on the card, into no display |
 | 2 | `sensors 40` | the headset's USB devices and hidraw nodes | `with tracked position` above 0 for old and new, and a latency line for each |
 | 3 | `display 60`, then `ab 120` | the video output | a person sees the scene; nothing else proves it |
@@ -27,14 +27,18 @@ Results go to `DATA` on the host, by default `/srv/reverb-prueba`; set it for ev
 Build the image first, with the tag `host.sh` expects (`IMAGE`, default `reverb-prueba:2`; it is never pulled):
 
 ```
-T=<build trees> PHOTO=<360 photo.jpg> ./make-context.sh /tmp/reverb-context
+./build-trees.sh ~/reverb-trees        # clones, patches and builds Monado, the player and both Basalts; about 4 GB
+T=~/reverb-trees PHOTO=<360 photo.jpg> ./make-context.sh /tmp/reverb-context
 docker build -t reverb-prueba:2 /tmp/reverb-context
 ```
 
 Order: plug the headset in, `prep`, then per step `create`, `docker start -a reverb-prueba`, `docker rm
 reverb-prueba`; `cookie` (with `XAUTHORITY` set to the X session's file) before step 3; `clean` at the end. After a reboot run `prep` again. With `RUN=1`, `create`
 refuses if `check` finds a problem or the cookie is missing.
-`PHOTO=<360 photo.jpg> T=<build trees> make-context.sh <dir>` gathers the binaries for the Dockerfile (its header lists the trees; `T` and `PHOTO` are required); `COMMITS` and `SHA256SUMS` there say what they are.
+`make-context.sh` leaves `COMMITS` and `SHA256SUMS` next to the Dockerfile: they say what the binaries are.
+
+The recording of step 1 is optional: `/data/rec` needs `mav0/` in EuRoC layout with four cameras, and `calib.json`, the Basalt
+calibration of that headset. For the G2 recordings of the Monado SLAM datasets (MGO) that is `data/msd/msdmg_calib.json` of Basalt.
 
 Step 1b needs no headset either: copy `scene-null.sh` to `/data` and create it with the same limits as step 1:
 `./host.sh create gpu | sed 's|--name reverb-prueba |&--entrypoint bash |; s| gpu *$| /data/scene-null.sh 20|'`
