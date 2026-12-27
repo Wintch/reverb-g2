@@ -7,7 +7,9 @@ compiles, installs through DKMS and loads on **595.71.05** and on **595.112.07**
 built and loaded on 2026-12-09, `docs/153-nvidia-patch-loss-2026-11-18.md`). Physical
 verification differs: 595.71.05 was checked in the headset at 90 Hz (`docs/19`);
 **595.112.07 has not been re-verified physically yet** (the `scripts/verify-bpc.sh` byte-18
-check plus a human looking at the panel at 90 Hz is still pending). It does not apply to
+check plus a human looking at the panel at 90 Hz is still pending). On **595.112.13** `0004` was
+installed alone (2026-12-27, X11, Monado): the headset reports 90 Hz and 8 bits with the backlight on, against no
+backlight at 90 Hz and 6 bits at 60 Hz before it; not looked at yet. It does not apply to
 615 and later (`0001`, `0002` and `0004` fail there); the 615 port is described below.
 
 | Patch | Origin | What |

@@ -55,18 +55,19 @@ wake() {   # the output only exists after Monado's activation report; kill -9 le
 	say "waking the panel"   # always: X keeps the output of the previous round as connected for some seconds
 	start wake XRT_COMPOSITOR_NULL=1 WMR_SLAM=0 WMR_CAMERAS=0 && real "$RUN/wake.log" || { stop; return 1; }; sleep 2
 	for _ in $(seq 25); do panel && break; sleep 1; done; stop KILL; sleep 2; panel || { say "the DisplayPort output never came up"; return 1; }; }
+free() {   # the desktop may take the headset as a monitor ~2 s after it wakes, and then Monado cannot: switch it off there
+	local o; for _ in $(seq 60); do grep -q 'found display mode\|Target backend' "$1" && break; kill -0 "$SVC" 2>/dev/null || break
+		o=$(output); [ -z "$o" ] || ! xrandr | grep -qE "^$o connected (primary )?[0-9]+x" || { say "releasing $o (the headset) from the desktop"; xrandr --output "$o" --off; }; sleep 0.2; done; return 0; }
 lit() {   # without the headset's display Monado draws in a desktop window and everything else looks fine
 	for _ in $(seq 100); do grep -q 'found display mode\|Target backend xcb' "$1" && break; kill -0 "$SVC" 2>/dev/null || break; sleep 0.2; done
 	grep -a 'found display mode' "$1" | tail -1 | tee -a "$RUN/run.txt" | grep . || { say "Monado did not take the headset's display:"; grep -a 'Target backend\|ERROR' "$1" | tail -4; return 1; }; }
 image() {  # image <label> <old|new> <seconds>
-	headset && wake || return 1
-	local T=("XRT_COMPOSITOR_DESIRED_MODE=${HMD_MODE:-2}" WMR_DISPLAY_INIT_SLEEP_SECONDS=2) o p
-	if [ -n "${DISPLAY:-}" ]; then
-		T+=(XRT_COMPOSITOR_FORCE_NVIDIA_DISPLAY="HP Inc.")
-		o=$(output); [ -z "$o" ] || { say "releasing $o (the headset) from the desktop"; xrandr --output "$o" --off; }; job sleep 8
-	else T+=(XRT_COMPOSITOR_FORCE_VK_DISPLAY="${VK_DISPLAY:?}"); fi
+	local T=("XRT_COMPOSITOR_DESIRED_MODE=${HMD_MODE:-2}") o p
+	headset || return 1
+	if [ -n "${DISPLAY:-}" ]; then T+=(XRT_COMPOSITOR_FORCE_NVIDIA_DISPLAY="HP Inc." WMR_DISPLAY_INIT_SLEEP_SECONDS=6)
+	else wake && job sleep 8 || return 1; T+=(XRT_COMPOSITOR_FORCE_VK_DISPLAY="${VK_DISPLAY:?}" WMR_DISPLAY_INIT_SLEEP_SECONDS=2); fi
 	python3 $V/panelstat.py $(($3 + 60)) >"$RUN/$1-panel.txt" 2>&1 & p=$!
-	slam "$2" "$RUN/$1"; start "$1" "${T[@]}" "${SLAM[@]}" && real "$RUN/$1.log" && lit "$RUN/$1.log" || { stop; kill $p; return 1; }
+	slam "$2" "$RUN/$1"; start "$1" "${T[@]}" "${SLAM[@]}" && { [ -z "${DISPLAY:-}" ] || free "$RUN/$1.log"; } && real "$RUN/$1.log" && lit "$RUN/$1.log" || { stop; kill $p; return 1; }
 	say "$1: scene for $3 s"; job scene "$3" "$RUN/$1-scene.log"; o=$?; say "$1: scene ended rc=$o"
 	kill -0 "$SVC" 2>/dev/null || { say "$1: the service died during the scene"; o=1; }; stop; kill $p
 	grep -v 'refresh=0 ' "$RUN/$1-panel.txt" | cut -d'|' -f1 | tail -3 | tee -a "$RUN/run.txt"; return $o; }

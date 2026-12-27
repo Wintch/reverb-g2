@@ -12,6 +12,9 @@ Monado had drawn in a desktop window. A step 3 run now fails unless Monado repor
 `HMD_MODE` picks the mode: 2 is 4320x2160 at 60 Hz (default), 1 is 90 Hz, which needs the patched driver
 (`patches/nvidia`). `panelstat.py` logs what the headset reports about its panel. On the stock driver: 60 Hz gives
 `backlight=1 refresh=60 bpc=6`; 90 Hz never reports the backlight on (10 s and 25 s runs).
+With patch `0004` alone (same version, X11) the headset reports `backlight=1 refresh=90 bpc=8` at 4320x2160, five scenes out of five.
+Nobody has looked yet. Side effect of the patch: the desktop can now light the headset as a 90 Hz monitor. Xfce did so about
+2 s after it woke, and Monado then failed with `vkAcquireXlibDisplayEXT: VK_ERROR_UNKNOWN`; `vr.sh` switches that output off first.
 
 | Step | Command | Adds to the previous one | Passes when |
 |---|---|---|---|
