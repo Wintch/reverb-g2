@@ -9,7 +9,7 @@
 #   basalt-new/build   Basalt 805c978 with the current patches/basalt
 # A tree that is already patched is kept, so a second run only builds what is missing. JOBS=<n> limits the compilers (default 6).
 set -euo pipefail
-G=$(cd "$(dirname "$0")/.." && pwd); T=${1:?usage: build-trees.sh <dir>}; J=${JOBS:-6}; mkdir -p "$T"; cd "$T"
+G=$(cd "$(dirname "$0")/.." && pwd); T=${1:?usage: build-trees.sh <dir>}; J=${JOBS:-6}; mkdir -p "$T"; T=$(cd "$T" && pwd); cd "$T"
 git -C "$G" cat-file -e cba4d2f^{commit} || { echo "commit cba4d2f is not in $G: use a full git clone" >&2; exit 1; }
 mkdir -p old-series; git -C "$G" archive cba4d2f patches/basalt | tar -x -C old-series
 series() {   # series <tree> <patch dir>: apply its applies-on-base.txt, then mark the tree as done
