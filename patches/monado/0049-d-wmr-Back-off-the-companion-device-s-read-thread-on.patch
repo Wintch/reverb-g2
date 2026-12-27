@@ -1,5 +1,5 @@
 From 657bcd8af647f154af887b26ff96a8604b7946dd Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 16 Aug 2026 18:14:06 -0300
 Subject: [PATCH] d/wmr: Back off the companion device's read thread on a
  sustained dropout

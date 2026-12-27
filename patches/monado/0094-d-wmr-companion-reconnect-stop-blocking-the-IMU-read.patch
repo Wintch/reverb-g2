@@ -1,5 +1,5 @@
 From 40740c8673b45922ee2423ea10a12362dc8648cb Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Fri, 21 Aug 2026 17:05:15 -0300
 Subject: [PATCH] d/wmr: companion reconnect, stop blocking the IMU reader on a
  proximity feature read

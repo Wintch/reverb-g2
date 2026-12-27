@@ -1,5 +1,5 @@
 From ec569d27b87ed34c86cf6adfeb62acdedb36b795 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 5 Aug 2026 12:53:34 -0300
 Subject: [PATCH 06/10] d/wmr: Fix G2 controller haptic output name
 
@@ -13,7 +13,7 @@ Actually driving the motor still needs the wire command, which is not
 implemented (or documented in-tree) yet; this makes the action resolve
 so that path can be built on.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_controller_hp.c | 4 +++-
  1 file changed, 3 insertions(+), 1 deletion(-)

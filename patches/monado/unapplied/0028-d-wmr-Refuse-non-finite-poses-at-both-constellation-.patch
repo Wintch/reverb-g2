@@ -1,5 +1,5 @@
 From 2fdf28ec836fd09e4783ade4f3dfe68ae156ba5b Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 21:20:09 -0300
 Subject: [PATCH] d/wmr: Refuse non-finite poses at both constellation
  boundaries

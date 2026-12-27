@@ -1,5 +1,5 @@
 From 4cbbd6e8184ce4d5132f27e6751ea13b588b0cf4 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 27 Aug 2026 20:46:07 -0300
 Subject: [PATCH] tracking/slam: SLAM_POSE_AGE_LOG (anchor age p50/p90/max) +
  SLAM_CORRECTION_AVG_N (mean of the last N anchor deltas into the correction

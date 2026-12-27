@@ -1,5 +1,5 @@
 From 920297407a006c60e39484b6512a0182669fe52a Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 23:38:10 -0300
 Subject: [PATCH] d/wmr: Put the controllers in the headset's tracking
  origin, and stop trusting bad samples

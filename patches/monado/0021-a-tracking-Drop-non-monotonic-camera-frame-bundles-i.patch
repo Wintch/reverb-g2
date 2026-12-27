@@ -1,5 +1,5 @@
 From 607614bb6b93a325f64a44b0c95c04dc893952ec Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 10:50:47 -0300
 Subject: [PATCH] a/tracking: Drop non-monotonic camera frame bundles instead
  of forwarding them

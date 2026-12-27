@@ -1,5 +1,5 @@
 From cb1467742cfae270a3c95c59a57f0a34c520a7b7 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 11 Nov 2026 20:37:35 -0300
 Subject: [PATCH] d/wmr: Expose the headset's constellation tracker to
  the WMR builder

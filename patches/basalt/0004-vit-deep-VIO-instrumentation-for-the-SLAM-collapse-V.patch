@@ -1,5 +1,5 @@
 From 768ed79863fb8971e4b6b76b4597cf1bd0d5902b Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 01:37:38 -0300
 Subject: [PATCH 04/21] vit: deep VIO instrumentation for the SLAM collapse
  (VIT_COLLAPSE_LOG)

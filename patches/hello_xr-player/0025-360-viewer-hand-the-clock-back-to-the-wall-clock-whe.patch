@@ -1,5 +1,5 @@
 From 636546fa5a9da4e6846673d2adbee89d7fe5936d Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:38:56 -0300
 Subject: [PATCH] 360 viewer: hand the clock back to the wall clock when the
  audio ends
@@ -17,7 +17,7 @@ clock, and takes the audio clock back if packets resume.
 Found by the 2026-10-12 code review (reverb-g2 docs/147, H06-1). Not yet
 tried with a two-file playlist.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/tests/hello_xr/video360.cpp | 12 ++++++++++--
  1 file changed, 10 insertions(+), 2 deletions(-)

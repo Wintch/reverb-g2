@@ -1,5 +1,5 @@
 From b8ca878d440ea38f9921a53094e94a3bc47d5df2 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 27 Aug 2026 04:50:01 -0300
 Subject: [PATCH] d/wmr: WMR_FORWARD_ANGULAR_VELOCITY -- forward head angular
  velocity to SteamVR (opt-in)

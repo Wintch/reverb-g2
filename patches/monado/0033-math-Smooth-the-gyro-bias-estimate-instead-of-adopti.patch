@@ -1,5 +1,5 @@
 From 045c241f9c72b969f6a0568e0c0f40ba398c16aa Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 00:04:26 -0300
 Subject: [PATCH 33/35] math: Smooth the gyro-bias estimate instead of adopting
  each one whole

@@ -1,5 +1,5 @@
 From 9ab29a4e8d6dc431c8ba5ed3ec86c7ecaae568de Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:51:35 -0300
 Subject: [PATCH] openxr_data: the refresh-rate fallback returns a rate, not a
  period
@@ -16,7 +16,7 @@ This is in xrizer's base code, not only in our patches.
 
 Found by the 2026-10-12 code review (reverb-g2 docs/147, X03-2, X03-6).
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/openxr_data.rs | 25 +++++++++++++++++--------
  1 file changed, 17 insertions(+), 8 deletions(-)

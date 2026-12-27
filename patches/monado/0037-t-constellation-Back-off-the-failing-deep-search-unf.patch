@@ -1,5 +1,5 @@
 From a0eb8e66c3e92d9a9fe4e7c0b63a7e850680dbdb Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 01:37:32 -0300
 Subject: [PATCH 37/39] t/constellation: Back off the failing deep search,
  unfreeze the recovery prior

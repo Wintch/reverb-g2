@@ -1,5 +1,5 @@
 From 3c7a94866539c2fd925a4164dc3401c320ff3411 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 10 Aug 2026 19:23:47 -0300
 Subject: [PATCH] d/wmr: Fuse constellation position into the
  controller's output pose

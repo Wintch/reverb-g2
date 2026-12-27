@@ -1,5 +1,5 @@
 From 1bb0312d8bd3fe2fa7ba57d33d89ea6703721755 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 11 Aug 2026 20:01:04 -0300
 Subject: [PATCH] d/wmr: Fix container_of misuse in receive_ctrl_cam,
  resolving the clock-domain bug

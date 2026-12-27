@@ -1,5 +1,5 @@
 From 61f5723dc5eb0f2d2d4a1786c15caaf8e1c66bab Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 11 Aug 2026 02:55:48 -0300
 Subject: [PATCH] d/wmr: Fix freshness check accepting stale samples with
  a negative delta

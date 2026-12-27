@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 01:33:15 -0300
 Subject: [PATCH] d/wmr: Wire the G2 controller's already-parsed battery byte
  into get_battery_status

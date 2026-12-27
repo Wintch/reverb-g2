@@ -1,5 +1,5 @@
 From bc77855b6f49fe69ca1fb504b5c5426c6e22f80c Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 13 Sep 2026 22:07:41 -0300
 Subject: [PATCH] wmr: send the constellation LED pulse-train command
 

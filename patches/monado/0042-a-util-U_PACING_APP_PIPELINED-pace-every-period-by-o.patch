@@ -1,5 +1,5 @@
 From 4accebdb4bc8ee6a0c100edae65129069e3b6c23 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 02:29:26 -0300
 Subject: [PATCH] a/util: U_PACING_APP_PIPELINED, pace every period by
  overlapping CPU and GPU

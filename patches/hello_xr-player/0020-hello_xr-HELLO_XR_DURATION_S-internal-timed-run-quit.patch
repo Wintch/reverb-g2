@@ -1,5 +1,5 @@
 From 58aabb152cf6dc7ba4649818867303a45f3ef381 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 19 Aug 2026 02:50:30 -0300
 Subject: [PATCH] hello_xr: HELLO_XR_DURATION_S - internal timed-run quit, no
  external timeout needed

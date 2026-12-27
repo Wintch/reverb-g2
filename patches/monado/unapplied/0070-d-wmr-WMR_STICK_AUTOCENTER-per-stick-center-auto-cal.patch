@@ -1,5 +1,5 @@
 From 2f9a999593b8a027600ba47b964c4464e4922c8d Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 00:52:36 -0300
 Subject: [PATCH] d/wmr: WMR_STICK_AUTOCENTER -- per-stick center
  auto-calibration (default off)

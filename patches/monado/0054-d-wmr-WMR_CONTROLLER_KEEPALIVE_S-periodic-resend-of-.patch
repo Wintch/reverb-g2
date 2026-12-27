@@ -1,5 +1,5 @@
 From 93c11ee5aab0bdc27a476a61baa7c6aaa6783315 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 05:50:20 -0300
 Subject: [PATCH] d/wmr: WMR_CONTROLLER_KEEPALIVE_S -- periodic resend of the
  connect-time enable commands (unvalidated prototype, default off)

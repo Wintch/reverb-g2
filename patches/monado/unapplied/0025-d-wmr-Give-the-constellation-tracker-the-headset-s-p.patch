@@ -1,5 +1,5 @@
 From 8b91e824e3ede04d04c6436eabfd427d0b8434d7 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 20:07:56 -0300
 Subject: [PATCH] d/wmr: Give the constellation tracker the headset's
  pose as its camera origin

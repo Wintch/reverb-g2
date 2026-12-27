@@ -1,5 +1,5 @@
 From 8d12a27f0040a3244fe9f5713335b5249c81b3fe Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 02:21:18 -0300
 Subject: [PATCH 07/21] vit: BASALT_IMU_NONBLOCK_CATCHUP -- non-blocking IMU
  catch-up to stop the SLAM collapse

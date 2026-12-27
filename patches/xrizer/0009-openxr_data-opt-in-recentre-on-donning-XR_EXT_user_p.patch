@@ -1,5 +1,5 @@
 From 9b92a8b55a96fe28d6ed3a66f134fb9b99062e18 Mon Sep 17 00:00:00 2001
-From: Wintch <nikolai.viktorovich@gmail.com>
+From: Wintch <7455947+Wintch@users.noreply.github.com>
 Date: Sat, 29 Aug 2026 16:55:33 -0300
 Subject: [PATCH] openxr_data: opt-in recentre on donning (XR_EXT_user_presence
  edge + delay)

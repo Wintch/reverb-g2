@@ -1,5 +1,5 @@
 From b5899f08f0cab37109215bb4eb22d7b25152cd45 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 27 Aug 2026 20:41:19 -0300
 Subject: [PATCH 19/21] optical_flow: per-stage timing in the vit_of
  collapse-log line (pyr/track/detect/filter/prune ms)

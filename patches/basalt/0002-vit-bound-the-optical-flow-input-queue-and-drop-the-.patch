@@ -1,5 +1,5 @@
 From e6204fbd34088602d6f57c3fca12c0295cebd723 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 20:41:14 -0300
 Subject: [PATCH 02/21] vit: bound the optical flow input queue and drop the
  oldest frame, not the newest

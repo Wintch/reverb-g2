@@ -1,5 +1,5 @@
 From cbe68bee164a96fc39532a62177be82a51ba2244 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 00:57:33 -0300
 Subject: [PATCH 03/21] vit: env-gated SLAM-collapse instrumentation
  (VIT_COLLAPSE_LOG)

@@ -1,5 +1,5 @@
 From b47316ad9d2bcf862f42726716d15ee112ed518e Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 11 Aug 2026 04:52:30 -0300
 Subject: [PATCH] d/wmr: Controller-frame exposure, and make the constellation
  path opt-in
@@ -31,7 +31,7 @@ SLAM cameras on the four-camera G2) and its own loop is
 executes -- so that mapping has almost certainly never run on any
 hardware either.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_camera.c | 52 ++++++++++++++++++++++++++++++++
  src/xrt/drivers/wmr/wmr_source.c | 19 +++++++++---

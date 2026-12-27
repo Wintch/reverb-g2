@@ -1,5 +1,5 @@
 From 02af6e94bced95facd06e615ae3ed78e096ae6c9 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 17:57:21 -0300
 Subject: [PATCH] hello_xr: display test-pattern modes (toggle/card/counter)
  for the T206 color-fill diagnosis

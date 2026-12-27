@@ -1,5 +1,5 @@
 From f74fe0a28067c4795940b42b27ea4e7a58ae9dd1 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 16:57:30 -0300
 Subject: [PATCH] t/slam: SLAM_CORRECTION_SPREAD_MS -- decay anchor-swap
  corrections instead of stepping (default off)

@@ -1,5 +1,5 @@
 From ef2250d6e0e83f66d953049d941194d1dc8cc513 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 02:52:21 -0300
 Subject: [PATCH 08/21] optical_flow: default BASALT_IMU_NONBLOCK_CATCHUP ON
  (validated, no-op on healthy path)

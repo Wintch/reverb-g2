@@ -1,5 +1,5 @@
 From 72da60566815b37c16798f4f38f98536c2a5dbfa Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 13 Sep 2026 17:01:30 -0300
 Subject: [PATCH 105/106] t/builder-wmr: WMR_DISABLE to let a lower-priority
  builder take the head

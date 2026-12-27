@@ -1,5 +1,5 @@
 From 4c095b71b61962bb91e29099f453ac80b909d13e Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 19 Aug 2026 15:12:40 -0300
 Subject: [PATCH] constellation: bound a published pose by its distance
  to the CAMERA, not to the world origin
@@ -69,7 +69,7 @@ logged zero rejections all session while 3900 solve-yaw corrections ran, so it i
 inert; whether solve_yaw_locked ever forms is not observable from any log line
 today. That is the next lever.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_controller_base.c     | 65 +++++++++++++++--
  .../constellation/t_constellation_tracker.cpp | 70 ++++++++++++++++++-

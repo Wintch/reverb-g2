@@ -1,5 +1,5 @@
 From ed77ef87c205cf408cd04abd35b996f5c18455fa Mon Sep 17 00:00:00 2001
-From: Wintch <nikolai.viktorovich@gmail.com>
+From: Wintch <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 30 Aug 2026 06:24:40 -0300
 Subject: [PATCH] openxr_data: recentre diagnostics -- yaw before/after each
  reset, game universe, game Reset/SetTrackingSpace calls, opt-in served-yaw

@@ -1,5 +1,5 @@
 From 9ff3c95a90343e9bdd618b332b571ac475a6ea55 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 27 Aug 2026 14:48:48 -0300
 Subject: [PATCH 16/21] optical_flow: amortize prunePatches' sweep -- the
  once-a-second full erase was every recall-on p99 spike

@@ -1,5 +1,5 @@
 From d24aa8459c4d1b59af8beb5af6609617530d5769 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 06:35:21 -0300
 Subject: [PATCH] d/wmr: WMR_CONTROLLER_HAPTICS -- set_output plumbing
  for G2/Odyssey rumble (wire format an honest labeled guess, default off)

@@ -1,5 +1,5 @@
 From 13379314fdb2d5ad7ba8484f938a95b5ea383aac Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 16:57:30 -0300
 Subject: [PATCH 58/60] u/comp/wmr: CPU-affinity experiment knobs + controller
  keepalive v2 (client-independent)

@@ -1,5 +1,5 @@
 From b2a0bfe426324d92b8dde06bbdadd61c783ad3b3 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 20:07:56 -0300
 Subject: [PATCH] d/wmr: Track controllers through a relation history,
  and give the tracker a prior

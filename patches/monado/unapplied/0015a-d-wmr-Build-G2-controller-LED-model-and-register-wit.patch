@@ -1,5 +1,5 @@
 From 3a8c2ce63b32072c44931f73df1d099902296349 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 10 Aug 2026 19:19:42 -0300
 Subject: [PATCH] d/wmr: Build G2 controller LED model and register with
  the constellation tracker

@@ -1,5 +1,5 @@
 From 61fcd315ab584d5203e2a081549186d5303eb08d Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Fri, 21 Aug 2026 16:31:16 -0300
 Subject: [PATCH] a/util: pipelined pacer, advance the next promise past the
  previous GATE, not the shifted promise

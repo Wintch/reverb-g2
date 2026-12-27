@@ -1,5 +1,5 @@
 From e3b617de63b0d05b814670b1c7bc68a1e5f114cd Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 6 Aug 2026 13:39:39 -0300
 Subject: [PATCH] 360 viewer: seek and progress bar, controller-driven
 

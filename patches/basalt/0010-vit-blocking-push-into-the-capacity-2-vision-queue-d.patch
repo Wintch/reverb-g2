@@ -1,5 +1,5 @@
 From 851242ba6c7f8d00315ad7985b41383a991a5ec8 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 05:03:16 -0300
 Subject: [PATCH 10/21] vit: blocking push into the capacity-2 vision queue;
  drop-oldest demoted to opt-in

@@ -1,5 +1,5 @@
 From 6aa1fbd920a906f94c931ecae6df9b06b6517389 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 06:04:19 -0300
 Subject: [PATCH] d/wmr: companion backoff by deadline-skip, not by sleeping
  the shared read loop

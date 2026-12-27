@@ -1,5 +1,5 @@
 From 57443e723414e1a0fadc7451dac17070b5a5ceb3 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 20:59:02 -0300
 Subject: [PATCH] d/wmr: wrap the solve-yaw error to +-180 and distrust
  ghost solves after heading lock

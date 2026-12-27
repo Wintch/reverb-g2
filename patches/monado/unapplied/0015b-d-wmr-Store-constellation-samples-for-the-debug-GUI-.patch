@@ -1,5 +1,5 @@
 From 1278055fba70d3327b58e7dc05017df54862e20d Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 10 Aug 2026 19:21:06 -0300
 Subject: [PATCH] d/wmr: Store constellation samples for the debug GUI
  (telemetry only)

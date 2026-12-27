@@ -1,5 +1,5 @@
 From 991e820cd6366de430175649e54dfb2f5b0eaff3 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 10:07:21 -0300
 Subject: [PATCH] a/tracking: Headless knobs for EuRoC recording and SLAM
  feature counts

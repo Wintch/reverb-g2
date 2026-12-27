@@ -1,5 +1,5 @@
 From bed24fe3af5981b28e614b1e21054028d3b1411b Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:06:37 -0300
 Subject: [PATCH] d/wmr: Restart the controller fusion clock after an idle run
 
@@ -19,7 +19,7 @@ orientation and gyro bias are kept.
 
 Found by the 2026-10-12 code review (reverb-g2 docs/147, headline #3).
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_controller_hp.c | 13 +++++++++++++
  1 file changed, 13 insertions(+)

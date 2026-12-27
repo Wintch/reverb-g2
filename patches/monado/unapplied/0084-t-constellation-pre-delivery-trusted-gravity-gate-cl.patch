@@ -1,5 +1,5 @@
 From 680fade3d3db396781cd6353065f8328d808da5c Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 19 Aug 2026 03:04:51 -0300
 Subject: [PATCH] t/constellation: pre-delivery trusted-gravity gate --
  close T221's trigger-blindness loop
@@ -32,7 +32,7 @@ against post-refinement drift). rift/pssense: byte-identical behavior -- the
 callback is optional and neither sets it, same proven pattern as 0076's
 get_trusted_orientation.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_controller_base.c     | 64 +++++++++++++++
  src/xrt/include/tracking/t_constellation.h    | 53 ++++++++++++

@@ -1,5 +1,5 @@
 From 5df802308046b4d2f3eaf7cf66e6a92a100971c3 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sat, 8 Aug 2026 12:25:24 -0300
 Subject: [PATCH] input: alias legacy "system" path to the Menu subpath
 
@@ -42,7 +42,7 @@ SUPERHOT's pause menu correctly. Right hand untested/expected to
 still not work -- Menu is only a legal path for Left on this profile,
 matching real Oculus Touch hardware.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/input/profiles.rs | 7 ++++++-
  1 file changed, 6 insertions(+), 1 deletion(-)

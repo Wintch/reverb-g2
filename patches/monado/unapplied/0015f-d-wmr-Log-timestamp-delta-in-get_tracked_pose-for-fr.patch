@@ -1,5 +1,5 @@
 From 9f71a20c6453557fc9058e7e1f1f61418681457d Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 11 Aug 2026 02:40:00 -0300
 Subject: [PATCH] d/wmr: Log timestamp delta in get_tracked_pose for
  freshness debugging

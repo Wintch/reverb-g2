@@ -1,5 +1,5 @@
 From c84d91e848d59ce58d19ba7d5e811549d77da9b1 Mon Sep 17 00:00:00 2001
-From: Wintch <nikolai.viktorovich@gmail.com>
+From: Wintch <7455947+Wintch@users.noreply.github.com>
 Date: Sat, 29 Aug 2026 16:55:33 -0300
 Subject: [PATCH] tracking/slam: guard the VIT tracker against pushes after
  tracker_stop (teardown SIGSEGV in pop_pose)

@@ -1,5 +1,5 @@
 From b60b271d088d377dcaaac6b48fe95b6029adfaae Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:51:35 -0300
 Subject: [PATCH] compositor: frame-timing ring never hands out a slot being
  written
@@ -17,7 +17,7 @@ every entry against one snapshot of the count.
 
 Found by the 2026-10-12 code review (reverb-g2 docs/147, X03-5, X03-1).
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/compositor.rs | 50 +++++++++++++++++++++++++++++++++++------------
  1 file changed, 37 insertions(+), 13 deletions(-)

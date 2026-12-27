@@ -1,5 +1,5 @@
 From 48fc243ce353722d38d09f85a9ae45a44fff4a54 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 06:14:20 -0300
 Subject: [PATCH] input: legacy state coexists with action manifests + menu
  passes through to games

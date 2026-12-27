@@ -1,5 +1,5 @@
 From ba7828acfa592b901dd113858f227aaa744c0d5a Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 3 Sep 2026 03:19:55 -0300
 Subject: [PATCH] input: is_active and profile-state diagnostics (docs/89 s5-s8)
 

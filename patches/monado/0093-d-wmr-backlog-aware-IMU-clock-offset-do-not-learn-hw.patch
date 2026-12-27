@@ -1,5 +1,5 @@
 From 160ad3dc227f051d1fd720c2d2311d43927691df Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Fri, 21 Aug 2026 17:05:15 -0300
 Subject: [PATCH 93/94] d/wmr: backlog-aware IMU clock offset -- do not learn
  hw2mono from samples that arrive in a drain

@@ -1,5 +1,5 @@
 From d467454e4b9008bb731058c22380eb6e25dd8a4e Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 08:37:36 -0300
 Subject: [PATCH 5/6] compositor: real frame timing -- honest
  Compositor_FrameTiming from measured values

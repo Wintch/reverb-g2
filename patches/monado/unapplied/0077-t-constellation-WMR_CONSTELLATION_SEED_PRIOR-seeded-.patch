@@ -1,5 +1,5 @@
 From 58fa6bfd0895ba94cef094ca59a101650b4bd276 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 05:57:35 -0300
 Subject: [PATCH] t/constellation: WMR_CONSTELLATION_SEED_PRIOR -- seeded
  recovery from the trusted fusion heading (layer 3 of the yaw-ghost saga,

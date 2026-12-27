@@ -1,5 +1,5 @@
 From ad3690583c2b89ce4668dcd215a9f92b0d39e57c Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 21:49:14 -0300
 Subject: [PATCH] wmr: gate constellation samples on IMU gravity through
  the identified Rx180 frame bridge

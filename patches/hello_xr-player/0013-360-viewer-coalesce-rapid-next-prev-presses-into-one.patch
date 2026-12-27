@@ -1,5 +1,5 @@
 From 38a986a18f5d18f9778bc904f603a64197128a03 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 9 Aug 2026 05:47:38 -0300
 Subject: [PATCH] 360 viewer: coalesce rapid next/prev presses into one
  playlist jump

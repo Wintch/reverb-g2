@@ -1,5 +1,5 @@
 From fb34a62b373fdd90b945f915802ff6870b0fea94 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 27 Aug 2026 11:35:41 -0300
 Subject: [PATCH 13/21] vit: VIT_DUMP_CALIB -- env-gated dump of the live
  calibration as a Basalt JSON (for offline replay)

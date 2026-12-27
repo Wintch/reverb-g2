@@ -1,5 +1,5 @@
 From 1f79819569f0ace1a846511849d10dd33a2296e0 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 11:50:52 -0300
 Subject: [PATCH 22/23] d/wmr: Keep jittered IMU samples instead of dropping
  them, and count what is lost

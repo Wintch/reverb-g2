@@ -1,5 +1,5 @@
 From cf4e6888c9f7f3aedfb79fde52b635bce2ff64d6 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:51:35 -0300
 Subject: [PATCH] input: a bad XRIZER_RECENTER_HOLD_SECS falls back instead of
  panicking
@@ -11,7 +11,7 @@ once, and anything outside 0.1-60 s uses the 3 s default.
 
 Found by the 2026-10-12 code review (reverb-g2 docs/147, X01-1).
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/input/legacy.rs | 17 ++++++++++++-----
  1 file changed, 12 insertions(+), 5 deletions(-)

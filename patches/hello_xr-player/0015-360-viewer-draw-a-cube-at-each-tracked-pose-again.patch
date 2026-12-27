@@ -1,5 +1,5 @@
 From 2e9e806f19e579d11ed444ef62d55bbd1dc8e125 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 11 Aug 2026 04:52:49 -0300
 Subject: [PATCH] 360 viewer: draw a cube at each tracked pose again
 

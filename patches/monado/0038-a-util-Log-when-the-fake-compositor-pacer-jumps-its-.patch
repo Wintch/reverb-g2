@@ -1,5 +1,5 @@
 From f5eb1697184553f95d6d64b037cd2e208aee827c Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 01:37:32 -0300
 Subject: [PATCH 38/39] a/util: Log when the fake compositor pacer jumps its
  phase anchor

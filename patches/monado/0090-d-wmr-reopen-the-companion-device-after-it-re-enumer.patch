@@ -1,5 +1,5 @@
 From 277780820956d67caf9c3da04b50642638ee6ab9 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 19 Aug 2026 19:00:27 -0300
 Subject: [PATCH] d/wmr: reopen the companion device after it re-enumerates,
  instead of retrying a dead fd

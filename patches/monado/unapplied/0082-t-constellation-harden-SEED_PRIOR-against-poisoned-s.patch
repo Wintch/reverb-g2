@@ -1,5 +1,5 @@
 From ef45d21396d3864402d50b5083058416e7e7811f Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 19 Aug 2026 00:25:37 -0300
 Subject: [PATCH] t/constellation: harden WMR_CONSTELLATION_SEED_PRIOR
  against poisoned seed positions
@@ -23,7 +23,7 @@ left-hand accepts fell 4263 -> 647 vs the seed-off config (the loop also
 degraded the yaw lock, final error 29 deg); right hand improved 83 -> 1623,
 showing the rescue mechanism itself works when the seed is not yet poisoned.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  .../constellation/t_constellation_tracker.cpp | 52 ++++++++++++++++---
  1 file changed, 46 insertions(+), 6 deletions(-)

@@ -1,5 +1,5 @@
 From 93f12f5eecc3511d064902ce38d4a5dac4db3720 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 4 Aug 2026 15:33:53 -0300
 Subject: [PATCH] 360 viewer: decoder writes straight into GPU memory, plus
  VR180/flat/stereo support

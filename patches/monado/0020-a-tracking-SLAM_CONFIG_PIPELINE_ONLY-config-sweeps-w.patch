@@ -1,5 +1,5 @@
 From 6bdb42e0db01f3e62449b257edbab22bc912ca93 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 10:37:57 -0300
 Subject: [PATCH] a/tracking: SLAM_CONFIG_PIPELINE_ONLY, config sweeps without
  hand-writing calibration

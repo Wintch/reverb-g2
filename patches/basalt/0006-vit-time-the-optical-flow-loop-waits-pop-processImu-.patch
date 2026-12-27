@@ -1,5 +1,5 @@
 From 018213ad500c79b2d7023de32c964aac74c5813d Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 02:04:16 -0300
 Subject: [PATCH 06/21] vit: time the optical-flow loop waits (pop +
  processImu) for the SLAM collapse

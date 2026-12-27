@@ -1,5 +1,5 @@
 From 193365f0aff71be4136fec4adbe523cb2a13524e Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 27 Aug 2026 18:04:53 -0300
 Subject: [PATCH 17/21] vit: VIT_CAM_TIME_OFFSET_NS -- shift camera frame
  stamps vs the IMU (offline sweep: -10 ms takes the yaw drift 0.96 -> 0.24 m)

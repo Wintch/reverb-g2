@@ -1,5 +1,5 @@
 From 0a6f6cf9d68830ced96ec3621ce341bbb7669f46 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 4 Oct 2026 01:07:47 -0300
 Subject: [PATCH] t/constellation: contested-blob escalation for devices
  stuck below the 4-blob floor

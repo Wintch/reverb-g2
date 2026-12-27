@@ -1,5 +1,5 @@
 From 4090f8ef3a2f4189fa348caa8cf8939bd49c94ac Mon Sep 17 00:00:00 2001
-From: Wintch <nikolai.viktorovich@gmail.com>
+From: Wintch <7455947+Wintch@users.noreply.github.com>
 Date: Sat, 29 Aug 2026 16:03:47 -0300
 Subject: [PATCH] openxr_data: external recenter trigger file
  (XRIZER_RECENTER_FILE), polled from WaitGetPoses

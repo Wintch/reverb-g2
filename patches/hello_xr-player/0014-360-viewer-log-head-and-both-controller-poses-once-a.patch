@@ -1,5 +1,5 @@
 From f9d265bf10a90452f1b920c61d70dac0bac15bdf Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 11 Aug 2026 04:11:52 -0300
 Subject: [PATCH] 360 viewer: log head and both controller poses once a second
 
@@ -20,7 +20,7 @@ controller still reports a perfectly plausible position, because Monado
 pins untracked devices at a fixed offset from the tracking origin, so a
 bare XYZ triplet cannot be told apart from a tracked one.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/tests/hello_xr/openxr_program.cpp | 59 +++++++++++++++++++++++++++
  1 file changed, 59 insertions(+)

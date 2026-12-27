@@ -1,5 +1,5 @@
 From 9455bd89513da8f2c27ab02e62b8347cca5fbca7 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 01:53:20 -0300
 Subject: [PATCH 05/21] vit: frontend (optical-flow) instrumentation for the
  SLAM collapse (VIT_COLLAPSE_LOG)

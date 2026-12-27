@@ -1,5 +1,5 @@
 From 2c592ad168dc2ee6dc2dbc029ccb62b1d455bf31 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 2 Sep 2026 18:53:58 -0300
 Subject: [PATCH] 360 viewer: Xbox 360 gamepad fallback for
  pause/recenter/next/prev/quit

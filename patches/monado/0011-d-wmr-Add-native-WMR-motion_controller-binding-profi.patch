@@ -1,5 +1,5 @@
 From 705f09fbdd9ccf7e81f4779a0bc77a3ab5f3d2d0 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 6 Aug 2026 13:51:13 -0300
 Subject: [PATCH] d/wmr: Add native WMR motion_controller binding profile for
  the G2 driver

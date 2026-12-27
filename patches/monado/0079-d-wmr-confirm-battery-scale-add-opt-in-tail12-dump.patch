@@ -1,5 +1,5 @@
 From 6c6d08a47922eadbfd696fe6c5d03a20aae8fa2c Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 21:20:44 -0300
 Subject: [PATCH 1/4] wmr_controller_hp: confirm battery scale, add opt-in
  tail-byte dump for Phase 3 mag RE
@@ -15,7 +15,7 @@ single 16-bit mag field (structurally too small for a 3-axis reading). Both log 
 also name which controller (left/right) they're for.
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_controller_hp.c | 44 ++++++++++++++-----------
  1 file changed, 24 insertions(+), 20 deletions(-)

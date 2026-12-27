@@ -1,5 +1,5 @@
 From b4d8b00956cb2ae3bed9c5611b02b4575d0466c8 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 05:23:35 -0300
 Subject: [PATCH] t/constellation: trusted-orientation prior plumbed into
  the correspondence search (the deep fix for yaw ghosts)

@@ -1,5 +1,5 @@
 From 1f484b46c4a2083b4e217dbdd03e5a5a27b63caa Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 18:45:50 -0300
 Subject: [PATCH] d/wmr: revert the accel half of the left-hand reflection --
  measured precession (negative result)

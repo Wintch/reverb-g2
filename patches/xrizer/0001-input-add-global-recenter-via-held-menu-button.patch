@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sat, 8 Aug 2026 05:29:51 -0300
 Subject: [PATCH] input: add global recenter via held menu button
 
@@ -45,7 +45,7 @@ play-space center) recenters correctly with real height preserved,
 and normal gameplay input (trigger, movement, etc.) is unaffected by
 holding the recenter button.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/input.rs                            | 13 +++++
  src/input/legacy.rs                     | 71 ++++++++++++++++++++++++-

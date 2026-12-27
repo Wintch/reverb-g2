@@ -1,5 +1,5 @@
 From cfebcd72b3bfff8bc52943f10f9d01993776b806 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 21:20:09 -0300
 Subject: [PATCH 29/29] a/tracking: Make the output filters safe for more than
  one caller

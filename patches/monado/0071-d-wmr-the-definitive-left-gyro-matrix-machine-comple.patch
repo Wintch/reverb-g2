@@ -1,5 +1,5 @@
 From ac8212e83588aaad1444be6ad9b9c9993caa6707 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 21:45:36 -0300
 Subject: [PATCH] d/wmr: the definitive left gyro matrix -- machine-complete
  (turntable roll + cradle yaw, both directions, both hands)

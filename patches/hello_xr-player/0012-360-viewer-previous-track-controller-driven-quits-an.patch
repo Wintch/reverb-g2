@@ -1,5 +1,5 @@
 From 0fdce6eff65268b94dbae7183c3c69489fc97714 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 9 Aug 2026 04:26:29 -0300
 Subject: [PATCH] 360 viewer: previous track, controller-driven quits, and two
  real exit bugs

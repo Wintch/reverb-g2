@@ -1,5 +1,5 @@
 From c6d4a5f4e7e8be819950df3290ed449b5d15c428 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 4 Aug 2026 12:04:02 -0300
 Subject: [PATCH] hello_xr: 360 equirect photo/video skybox viewer with NVDEC
  decode

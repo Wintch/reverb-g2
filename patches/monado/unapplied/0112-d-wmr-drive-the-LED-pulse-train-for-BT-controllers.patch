@@ -1,5 +1,5 @@
 From 063d6d38724488cd3493b2567ef1c95522ae4a1a Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sat, 3 Oct 2026 18:53:55 -0300
 Subject: [PATCH] d/wmr: drive the LED pulse train for BT controllers;
  per-hand intensity; first-send log

@@ -1,5 +1,5 @@
 From c9fa80002d863effca51f87d09d96fc3f78e8323 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 00:21:06 -0300
 Subject: [PATCH] d/wmr: Cap the prediction horizon -- a silent
  controller must not keep turning

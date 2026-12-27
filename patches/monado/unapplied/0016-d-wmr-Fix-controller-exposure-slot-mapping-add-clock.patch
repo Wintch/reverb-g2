@@ -1,5 +1,5 @@
 From 87f6d3e807280a06aa4f35c5b134b68ddeea857a Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 11 Aug 2026 18:47:56 -0300
 Subject: [PATCH] d/wmr: Fix controller exposure slot mapping, add clock
  alignment for constellation frames

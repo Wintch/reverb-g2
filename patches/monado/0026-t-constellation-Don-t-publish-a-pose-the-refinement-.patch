@@ -1,5 +1,5 @@
 From 934c98d39d26538f552e53d2e608c891ba973a7b Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 20:07:56 -0300
 Subject: [PATCH 26/27] t/constellation: Don't publish a pose the refinement
  pass made bad

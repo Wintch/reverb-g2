@@ -1,5 +1,5 @@
 From 965943d517a6ff0e16a88d55bbfe2cc539389024 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 06:52:53 -0300
 Subject: [PATCH] constellation: blob-count swamping guard + lost-controller
  search decimation (both default off)

@@ -1,5 +1,5 @@
 From 0ee99e939c134a81e4b17a05cbfa759686338abd Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 11 Aug 2026 05:08:08 -0300
 Subject: [PATCH] 360 viewer: draw a three-axis gizmo per controller instead of
  a cube
@@ -20,7 +20,7 @@ monado-service restarts this session ran), so every session after that
 came up on the legacy builder's Simulated HMD. The plain-cube version it
 replaces WAS verified on hardware.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/tests/hello_xr/openxr_program.cpp | 40 +++++++++++++++++++++++++--
  1 file changed, 38 insertions(+), 2 deletions(-)

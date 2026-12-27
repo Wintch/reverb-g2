@@ -1,5 +1,5 @@
 From aa28126620a5f7d8eed0b15a71abca608f01a63d Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 4 Aug 2026 12:10:39 -0300
 Subject: [PATCH 10/10] t/steamvr_drv: Add $ORIGIN runtime path so bundled deps
  resolve in pressure-vessel
@@ -24,7 +24,7 @@ NEEDED entries, and a bundled library's own dependencies still resolve
 against the runtime. That covers the reported failures, which are all
 first-level.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/targets/steamvr_drv/CMakeLists.txt | 10 ++++++++++
  1 file changed, 10 insertions(+)

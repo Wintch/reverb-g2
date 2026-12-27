@@ -1,5 +1,5 @@
 From 3b54250be320ff779d8d7f90c58c90601da9d3a1 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 18:14:22 -0300
 Subject: [PATCH] d/wmr: WMR_CONTROLLER_LEFT_YAW_GYRO_INVERT -- correct the
  LEFT G2 controller's single-axis yaw sign defect at the gyro-input stage, not

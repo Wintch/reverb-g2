@@ -1,5 +1,5 @@
 From d32d03e43b260ec18f7952c6f459d49c55ebc7da Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 16:59:27 -0300
 Subject: [PATCH 60/60] t/slam+wmr: destroy the pose on the pose_get_data
  failure path; print the factory IMU calibration once per boot

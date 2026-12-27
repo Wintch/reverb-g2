@@ -1,5 +1,5 @@
 From c0767ac955ed38922e2a457c8809b43cb9fb07b3 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 9 Aug 2026 16:05:47 -0300
 Subject: [PATCH] d/wmr: Split controller-frame images per camera and detect
  LED blobs (debug-only)
@@ -23,7 +23,7 @@ visualizer's downstream blob sink is NULL -- this is purely a debug
 visualization step to confirm blob detection works on real footage
 before wiring up any tracker.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_camera.c | 20 +++++++++++++++
  src/xrt/drivers/wmr/wmr_camera.h |  3 +++

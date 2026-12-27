@@ -1,5 +1,5 @@
 From ed13e139521e21b4d601dd326b651d18faa96acc Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 03:14:02 -0300
 Subject: [PATCH] d/wmr: name the hand in the battery raw-byte log line
 

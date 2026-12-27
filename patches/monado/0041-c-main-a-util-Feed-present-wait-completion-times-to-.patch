@@ -1,5 +1,5 @@
 From f24b567016e7c674c18c607aa409b559afc3b744 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 02:06:14 -0300
 Subject: [PATCH] c/main+a/util: Feed present-wait completion times to the fake
  pacer

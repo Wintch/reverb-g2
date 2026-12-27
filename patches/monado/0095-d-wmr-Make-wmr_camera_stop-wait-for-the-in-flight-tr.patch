@@ -1,5 +1,5 @@
 From 1354ddf8bea2b166704252dd6124be981f2f4aa9 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:04:44 -0300
 Subject: [PATCH] d/wmr: Make wmr_camera_stop() wait for the in-flight
  transfers
@@ -29,7 +29,7 @@ the transfers are submitted. This replaces the former 0095 (a join of the
 USB thread in stop(), which hung every camera teardown) and the former
 0096 (cam->running set after the submit loop).
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_camera.c | 83 +++++++++++++++++++++++++++++++-
  1 file changed, 82 insertions(+), 1 deletion(-)

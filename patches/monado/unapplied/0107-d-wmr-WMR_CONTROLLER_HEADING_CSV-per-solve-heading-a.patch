@@ -1,5 +1,5 @@
 From f00e583c191dc9dd0e73803b3e3157fb05a401a3 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 13 Sep 2026 20:01:24 -0300
 Subject: [PATCH] d/wmr: WMR_CONTROLLER_HEADING_CSV -- per-solve heading
  and gyro-bias telemetry

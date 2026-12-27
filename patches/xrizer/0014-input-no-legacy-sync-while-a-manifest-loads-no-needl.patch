@@ -1,5 +1,5 @@
 From 4db93531486143dcaaf74d66b39ad4d1ccc23058 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:51:35 -0300
 Subject: [PATCH] input: no legacy sync while a manifest loads, no needless
  session restart
@@ -21,7 +21,7 @@ Two problems in the manifest-load path after patches 0004 and 0013:
 Found by the 2026-10-12 code review (reverb-g2 docs/147, X02-1, X02-8).
 All 88 lib tests pass.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/input.rs | 14 +++++++++++++-
  1 file changed, 13 insertions(+), 1 deletion(-)

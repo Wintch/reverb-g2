@@ -1,5 +1,5 @@
 From aa68be11774a064203321c95ffbc1128fb908ae3 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 16 Aug 2026 22:18:27 -0300
 Subject: [PATCH] wmr: add WMR_HMD_THREAD_NO_RT diagnostic gate (T194/T195)
 

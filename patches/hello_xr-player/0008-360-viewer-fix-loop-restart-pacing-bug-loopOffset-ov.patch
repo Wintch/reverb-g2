@@ -1,5 +1,5 @@
 From e3c2f90bc65c03f03364b0a9c88865f1c02f909c Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sun, 9 Aug 2026 00:44:05 -0300
 Subject: [PATCH] 360 viewer: fix loop-restart pacing bug (loopOffset
  overwritten, not accumulated)

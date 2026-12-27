@@ -1,5 +1,5 @@
 From 21b3c43709fd2a9569c06c0888898399684d3ede Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 19 Aug 2026 03:04:51 -0300
 Subject: [PATCH] d/wmr: WMR_CONTROLLER_CAM_EXPOSURE_US/GAIN -- manual override
  for the fixed controller-frame exposure
@@ -17,7 +17,7 @@ a loud INFO line prints whenever non-default values run (the 2026-08-11
 experiment showed requested values can read back clamped by the hardware, so
 an A/B is only valid if the log proves what actually ran).
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_camera.c | 26 ++++++++++++++++++++++++--
  1 file changed, 24 insertions(+), 2 deletions(-)

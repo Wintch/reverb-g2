@@ -1,5 +1,5 @@
 From 71f3a7d45f02f5f8a73be85bf652a87a750496fe Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 23:47:13 -0300
 Subject: [PATCH] math/wmr: Fix the estimator that reset() silently
  killed, and stop applying P_imu_me by default

@@ -1,5 +1,5 @@
 From 2b1c3368499705c82797cd6df3fd87029f84e6f5 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 27 Aug 2026 10:24:04 -0300
 Subject: [PATCH] tracking/slam: SLAM_PRED_POSITION_HORIZON_MS -- bounded
  position extrapolation (opt-in)

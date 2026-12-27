@@ -1,5 +1,5 @@
 From 79ed3991e8624010fbc6dfaa66e5630c0d33b102 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 17 Sep 2026 23:53:23 -0300
 Subject: [PATCH] d/wmr: Drop the extra wait at the end of the camera USB
  thread
@@ -10,7 +10,7 @@ signals once, before joining. If that signal lands while the thread is
 still returning from libusb_handle_events_completed(), nothing wakes it
 from this trailing wait and the join never returns. It guards no state.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_camera.c | 3 ---
  1 file changed, 3 deletions(-)

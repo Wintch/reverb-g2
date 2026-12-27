@@ -1,5 +1,5 @@
 From 085bbfb07f9ca4753d31ae3e5636e4bb452b1120 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:08:05 -0300
 Subject: [PATCH] t/slam: Write the SLAM_PRED_NECK_ARM_MM arm in Basalt's body
  frame
@@ -21,7 +21,7 @@ what the inverted sign predicts. The launcher profiles that set this knob
 
 Found by the 2026-10-12 code review (reverb-g2 docs/147, M14-1).
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/auxiliary/tracking/t_tracker_slam.cpp | 14 +++++++++++---
  1 file changed, 11 insertions(+), 3 deletions(-)

@@ -1,5 +1,5 @@
 From 2d1d53563490b6ddef37442a3594c689726c70b4 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Thu, 13 Aug 2026 01:37:32 -0300
 Subject: [PATCH 39/39] c/multi: Raise the client wait thread to realtime
  priority

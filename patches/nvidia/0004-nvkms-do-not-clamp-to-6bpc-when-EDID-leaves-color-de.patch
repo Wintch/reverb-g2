@@ -1,5 +1,5 @@
 From 9644d298c724bd3ae399594a1898fd80ea09a5ee Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 5 Aug 2026 10:19:06 -0300
 Subject: [PATCH] nvkms-dpy: don't clamp DP sinks to 6 bpc when EDID color
  depth is undefined

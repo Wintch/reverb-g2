@@ -1,5 +1,5 @@
 From b939fbe2bc4b0d671f79c913a8af70ffbc304bb3 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sat, 15 Aug 2026 16:55:16 -0300
 Subject: [PATCH] wmr: add controller calibration telemetry and axis A/B
  transforms

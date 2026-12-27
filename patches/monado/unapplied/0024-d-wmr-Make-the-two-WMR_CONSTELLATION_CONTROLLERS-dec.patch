@@ -1,5 +1,5 @@
 From fba458a7c4cc5f5a1324ce2fcecbb56da93cbb72 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 19:21:51 -0300
 Subject: [PATCH 24/27] d/wmr: Make the two WMR_CONSTELLATION_CONTROLLERS
  declarations agree (opt-in)

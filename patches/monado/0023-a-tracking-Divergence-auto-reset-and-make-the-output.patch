@@ -1,5 +1,5 @@
 From 77c70c73c8eece41b086d6c7e07fd9c23c718e86 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Wed, 12 Aug 2026 11:50:52 -0300
 Subject: [PATCH 23/23] a/tracking: Divergence auto-reset, and make the output
  filters selectable headlessly

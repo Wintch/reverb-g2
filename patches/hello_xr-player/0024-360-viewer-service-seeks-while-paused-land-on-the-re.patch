@@ -1,5 +1,5 @@
 From 9a831c58d4f774cb2b64639101ac1679626f1a77 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:38:56 -0300
 Subject: [PATCH] 360 viewer: service seeks while paused, land on the requested
  frame
@@ -26,7 +26,7 @@ Found by the 2026-10-12 code review (reverb-g2 docs/147, H03-3, H03-4,
 H03-5, H03-14). Not yet tried on the headset; decode-and-drop costs up to
 one GOP of decode per seek.
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/tests/hello_xr/video360.cpp | 42 +++++++++++++++++++++++++++++----
  1 file changed, 37 insertions(+), 5 deletions(-)

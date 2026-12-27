@@ -1,5 +1,5 @@
 From b016ce4d28b48aa356e61923b73b6e13cd6c2d0e Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Tue, 18 Aug 2026 01:55:00 -0300
 Subject: [PATCH] d/wmr: WMR_HMD_GYRO_MOUNT_FIX -- correct the HMD gyro's
  7.34deg mounting misalignment (default off)

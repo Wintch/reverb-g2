@@ -1,5 +1,5 @@
 From d3912c039ced1669d6c0eb5b8973b305fe3ab148 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 04:55:24 -0300
 Subject: [PATCH 09/21] vit: cap the optical-flow->VIO queue at 2 and push
  drop-oldest (BASALT_VISION_NONBLOCK)

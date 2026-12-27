@@ -1,5 +1,5 @@
 From b05e1698c6fd9d101fdc697344748301773777cd Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 12 Oct 2026 22:09:14 -0300
 Subject: [PATCH] d/wmr: Make the presence stale notice fire, and say what it
  means
@@ -22,7 +22,7 @@ count to reach the next multiple of 5000.
 
 Found by the 2026-10-12 code review (reverb-g2 docs/147 §4).
 
-Signed-off-by: brunduk <nikolai.viktorovich@gmail.com>
+Signed-off-by: brunduk <7455947+Wintch@users.noreply.github.com>
 ---
  src/xrt/drivers/wmr/wmr_hmd.c | 20 ++++++++++++++++----
  src/xrt/drivers/wmr/wmr_hmd.h |  4 +++-

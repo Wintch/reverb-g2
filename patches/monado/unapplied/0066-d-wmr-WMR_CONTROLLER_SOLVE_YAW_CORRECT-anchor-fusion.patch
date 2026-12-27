@@ -1,5 +1,5 @@
 From 4b5e40146ba6307a4938572c49b11905569303b9 Mon Sep 17 00:00:00 2001
-From: brunduk <nikolai.viktorovich@gmail.com>
+From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Mon, 17 Aug 2026 19:03:04 -0300
 Subject: [PATCH] d/wmr: WMR_CONTROLLER_SOLVE_YAW_CORRECT -- anchor
  fusion heading to gate-accepted constellation solves
