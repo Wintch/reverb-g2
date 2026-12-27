@@ -2,9 +2,16 @@
 
 Purpose: compare the current and the new Basalt (`docs/154`) with a worn Reverb G2 on a shared GPU host, giving
 the container as little access as each step needs. For: whoever runs the test and whoever owns that host.
-Status (2026-12-27, image `reverb-prueba:2`): steps 1 and 1b passed on an RTX 3060 Ti (driver 595.112.13, CDI), no
-headset; the permissions tested in a container without one; the logic of steps 2 and 3 (wake, rounds, stop, panel off) tested against a scripted stand-in for the
-service. Steps 2 and 3 have never run with the real headset in a container.
+Status (2026-12-27, RTX 3060 Ti, NVIDIA 595.112.13, CDI): steps 1, 1b and 2 pass with the real headset at rest; step 3
+draws on the headset's display and switches it off, with nobody looking yet. The run with movement and the blind
+comparison are pending. The first runs with the headset found four faults in `vr.sh`, all fixed: it read Monado's log
+before Monado had chosen the headset; it looked for the display in `/sys/class/drm`, which this driver leaves empty
+under X11; it skipped the wake-up when X still listed the output of the previous round; and it accepted a scene that
+Monado had drawn in a desktop window. A step 3 run now fails unless Monado reports the headset's own display mode.
+
+`HMD_MODE` picks the mode: 2 is 4320x2160 at 60 Hz (default), 1 is 90 Hz, which needs the patched driver
+(`patches/nvidia`). `panelstat.py` logs what the headset reports about its panel. On the stock driver: 60 Hz gives
+`backlight=1 refresh=60 bpc=6`; 90 Hz never reports the backlight on (10 s and 25 s runs).
 
 | Step | Command | Adds to the previous one | Passes when |
 |---|---|---|---|

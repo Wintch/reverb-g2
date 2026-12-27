@@ -2,7 +2,7 @@
 # make-context.sh <out dir>: gather the prebuilt binaries for the image from the NVMe build trees.
 set -eu
 T=${T:-/mnt/nvme/reverb-pruebas}; H=$(cd "$(dirname "$0")" && pwd); O=$1; rm -rf "$O/vr"; mkdir -p "$O/vr"/{lib,cfg,basalt-old,basalt-new}
-cp "$H/Dockerfile" "$O/"; cp "$H/vr.sh" "$H/timing.py" "$O/vr/"
+cp "$H/Dockerfile" "$O/"; cp "$H/vr.sh" "$H/timing.py" "$H/panelstat.py" "$O/vr/"
 B=$T/monado/build/src/xrt/targets; cp "$B/service/monado-service" "$B/cli/monado-cli" "$B/openxr/libopenxr_monado.so" "$O/vr/"
 cp "$T/openxr/build/src/tests/hello_xr/hello_xr" "$O/vr/"; cp -L "$T/openxr/build/src/loader/libopenxr_loader.so.1" "$O/vr/lib/"
 cp -L "$T/basalt-base/build-v3/libbasalt.so" "$O/vr/basalt-old/"; cp -L "$T/basalt-port/build-v3/libbasalt.so" "$O/vr/basalt-new/"

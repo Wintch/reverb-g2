@@ -4,6 +4,7 @@
 #   sensors [s]    step 2: the real headset's sensors and cameras, no image; old and new Basalt, s seconds each
 #   display [s]    step 3: image in the headset, new Basalt, s seconds
 #   ab [s]         step 3: blind comparison, rounds A B B A of s seconds; which is which is only in /data/<run>/key.txt
+# HMD_MODE = 2 for 4320x2160 at 60 Hz (default), 1 for 90 Hz, which needs the patched NVIDIA driver (patches/nvidia).
 # DISPLAY set = take the headset output through X11; unset = Vulkan display VK_DISPLAY without X (host session stopped).
 set -u -m -o pipefail   # -m: each job is a process group, so a stop reaches all of it
 V=/opt/vr; EXPECT_GPU=${EXPECT_GPU:-RTX 3060 Ti}; RUN=/data/$(date +%m%d-%H%M%S)-$1; mkdir -p "$RUN" "$XDG_RUNTIME_DIR" || exit 1
@@ -17,7 +18,7 @@ stop() {   # SIGTERM lets Monado switch the panel off; the old Basalt can hang o
 	wait "$SVC" 2>/dev/null; SVC=; rm -f "$SOCK"; [ "${1:-TERM}$clean" = TERM1 ] && LIT=0; return 0; }
 dark() {   # a killed or crashed service leaves the panel lit: start it once more only to stop it properly
 	[ $LIT = 1 ] || return 0; say "switching the panel off"
-	start dark XRT_COMPOSITOR_NULL=1 WMR_SLAM=0 WMR_CAMERAS=0 && stop; [ $LIT = 0 ] || say "WARNING: the panel may still be lit"; }
+	start dark XRT_COMPOSITOR_NULL=1 WMR_SLAM=0 WMR_CAMERAS=0 && { real "$RUN/dark.log"; stop; }; [ $LIT = 0 ] || say "WARNING: the panel may still be lit"; }
 job() { "$@" & JOB=$!; wait "$JOB"; local r=$?; JOB=; return $r; }   # bash only attends a signal at once inside wait
 bye() { trap : TERM INT; say "stopping"; [ -z "$JOB" ] || kill -TERM -- "-$JOB" 2>/dev/null; stop; dark; say "stopped"; exit 143; }
 trap bye TERM INT
@@ -39,27 +40,36 @@ reach() {   # both USB branches must be there and open, or Monado silently falls
 	for d in /sys/class/hidraw/*/device/uevent; do grep -qE '^HID_ID=.*:0000(03F0:00000580|045E:00000659)$' "$d" 2>/dev/null || continue
 		n=${d#/sys/class/hidraw/}; n=/dev/${n%%/*}; [ -w "$n" ] || WHY+="no access to $n; "; done; [ -z "$WHY" ]; } 2>/dev/null
 headset() { for _ in $(seq 25); do reach && { say "headset devices: ok"; return 0; }; sleep 0.2; done; say "headset: $WHY"; return 1; }   # it may be re-enumerating
-real() { grep -q 'Using builder wmr\|Selected wmr' "$1" || { say "Monado did not select the wmr builder:"; grep -i 'builder\|select' "$1" | tail -5; return 1; }; }
-panel() { local e; for e in /sys/class/drm/card*-DP-*/edid; do [ "$(od -An -tx1 -j8 -N4 "$e" 2>/dev/null | tr -d ' \n')" = 220ec136 ] && return 0; done; return 1; }   # EDID: HPN 36c1
+real() {   # the socket exists before Monado looks for devices: wait for its choice, up to 30 s
+	for _ in $(seq 150); do grep -q 'Using builder' "$1" && break; kill -0 "$SVC" 2>/dev/null || break; sleep 0.2; done
+	grep -q 'Using builder wmr\|Selected wmr' "$1" || { say "Monado did not select the wmr builder:"; grep -i 'builder\|select' "$1" | tail -5; return 1; }; }
+panel() {   # under X11 the kernel files stay empty on the NVIDIA driver (aishur, 595.112.13): ask X. EDID: HPN 36c1
+	local e; [ -z "${DISPLAY:-}" ] || { [ -n "$(output)" ]; return; }
+	for e in /sys/class/drm/card*-DP-*/edid; do [ "$(od -An -tx1 -j8 -N4 "$e" 2>/dev/null | tr -d ' \n')" = 220ec136 ] && return 0; done; return 1; }
 output() { xrandr --prop | awk '/^[^ \t]/{o=$1} /00ffffffffffff00220ec136/{print o; exit}'; }
 scene() { local t=$SECONDS; sleep "$1" | { HELLO_XR_PHOTO360=$V/scene.jpg HELLO_XR_SPACE_CUBES=1 $V/hello_xr --graphics Vulkan2 >"$2" 2>&1; r=$?; [ $((SECONDS - t)) -ge "$1" ] || { echo "ended early, rc=$r" >>"$2"; r=9; }; exit $r; }; }
 poll() { $V/posepoll "$1" "$2" | tee -a "$RUN/run.txt"; }
 replay() { $V/vitlive $V/basalt-$1/libbasalt.so "$RUN/$1/basalt.toml" /data/rec/ 60 330 live 2>&1 | grep -a RESULT | sed "s/^/$1: /" | tee -a "$RUN/run.txt"; }
 card() { awk -v want="$EXPECT_GPU" '/Selected GPU/{n=NR} n&&NR<=n+8&&/name/{print; if(index($0,want)) ok=1; exit} END{exit !ok}' "$1"; }
 wake() {   # the output only exists after Monado's activation report; kill -9 leaves the panel lit for the real start
-	panel && return 0; say "waking the panel"
-	start wake XRT_COMPOSITOR_NULL=1 WMR_SLAM=0 WMR_CAMERAS=0 || return 1
+	say "waking the panel"   # always: X keeps the output of the previous round as connected for some seconds
+	start wake XRT_COMPOSITOR_NULL=1 WMR_SLAM=0 WMR_CAMERAS=0 && real "$RUN/wake.log" || { stop; return 1; }; sleep 2
 	for _ in $(seq 25); do panel && break; sleep 1; done; stop KILL; sleep 2; panel || { say "the DisplayPort output never came up"; return 1; }; }
+lit() {   # without the headset's display Monado draws in a desktop window and everything else looks fine
+	for _ in $(seq 100); do grep -q 'found display mode\|Target backend xcb' "$1" && break; kill -0 "$SVC" 2>/dev/null || break; sleep 0.2; done
+	grep -a 'found display mode' "$1" | tail -1 | tee -a "$RUN/run.txt" | grep . || { say "Monado did not take the headset's display:"; grep -a 'Target backend\|ERROR' "$1" | tail -4; return 1; }; }
 image() {  # image <label> <old|new> <seconds>
 	headset && wake || return 1
-	local T=(XRT_COMPOSITOR_DESIRED_MODE=2 WMR_DISPLAY_INIT_SLEEP_SECONDS=2) o
+	local T=("XRT_COMPOSITOR_DESIRED_MODE=${HMD_MODE:-2}" WMR_DISPLAY_INIT_SLEEP_SECONDS=2) o p
 	if [ -n "${DISPLAY:-}" ]; then
 		T+=(XRT_COMPOSITOR_FORCE_NVIDIA_DISPLAY="HP Inc.")
 		o=$(output); [ -z "$o" ] || { say "releasing $o (the headset) from the desktop"; xrandr --output "$o" --off; }; job sleep 8
 	else T+=(XRT_COMPOSITOR_FORCE_VK_DISPLAY="${VK_DISPLAY:?}"); fi
-	slam "$2" "$RUN/$1"; start "$1" "${T[@]}" "${SLAM[@]}" && real "$RUN/$1.log" || { stop; return 1; }
+	python3 $V/panelstat.py $(($3 + 60)) >"$RUN/$1-panel.txt" 2>&1 & p=$!
+	slam "$2" "$RUN/$1"; start "$1" "${T[@]}" "${SLAM[@]}" && real "$RUN/$1.log" && lit "$RUN/$1.log" || { stop; kill $p; return 1; }
 	say "$1: scene for $3 s"; job scene "$3" "$RUN/$1-scene.log"; o=$?; say "$1: scene ended rc=$o"
-	kill -0 "$SVC" 2>/dev/null || { say "$1: the service died during the scene"; o=1; }; stop; return $o; }
+	kill -0 "$SVC" 2>/dev/null || { say "$1: the service died during the scene"; o=1; }; stop; kill $p
+	grep -v 'refresh=0 ' "$RUN/$1-panel.txt" | cut -d'|' -f1 | tail -3 | tee -a "$RUN/run.txt"; return $o; }
 rc=0
 case "$1" in
 gpu)
