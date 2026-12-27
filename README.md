@@ -66,8 +66,9 @@ and this project produced four confidently wrong conclusions that were all reach
 - **Monado pin:** the series stays on `735e29e4e`. Upstream moved, and bumping the pin needs a
   rebase of the whole series. Upstream MR status is in `docs/18`.
 - `applies-on-base.txt` shows that every series applies on its pinned base (Monado 76, Basalt
-  21, xrizer 17, hello_xr player 25). A from-scratch bootstrap on a clean machine has not
-  been re-verified.
+  21, xrizer 17, hello_xr player 25). On 2026-12-27 the four were cloned from upstream
+  into an empty directory, patched and built on Debian 13 with the commands of `bootstrap-lab.sh`, and the resulting Basalt tracked
+  a recording with the configuration of `scripts/`. The package installation step on a clean machine has not been re-verified.
 
 ## What came out of this: an NVIDIA driver bug
 
