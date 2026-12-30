@@ -266,7 +266,7 @@ refs/remotes/mrx/<MR>`, text-level, conflict hunks counted in `wmr_hmd.c`):
 **Local rebases** (branches that exist only in the maintainer's own Monado clone; they were never pushed, so the names below cannot be fetched from anywhere):
 `rebase-2967-20261209`, `rebase-2969-20261209` and `rebase-3004-stacked-20261209` (the five
 commits !3004 shares with !2967 keep the same SHAs as in !2967's rebase). Each diff is
-clang-format-19 clean. Build and `ctest` on iashur, 0 warnings in each: !2967 and !3004 built 724/724 steps and passed
+clang-format-19 clean. Build and `ctest` on the lab system, 0 warnings in each: !2967 and !3004 built 724/724 steps and passed
 35/35 tests, with Ceres disabled (the known Ceres/glog configure problem); !2969 built 755 steps
 and passed 36/36, configured with default options plus a libunwind path override. **None of this ran on hardware**: the rebuilt
 WMR code paths are untested on a headset, and the hand-tracking branch was not compiled in the
@@ -279,7 +279,7 @@ branch has an identical tree (same `git rev-parse <branch>^{tree}`).
 cumulatively, which inflates that number; a per-patch heuristic (patch context lines against
 lines upstream changed; a rough estimate, not re-run) says about 37 of 76 touch upstream-changed lines. Moving the lab base to
 `main` is therefore a real rebase of roughly half the series (WMR driver, SLAM tracker and
-constellation patches), not a pin bump. For reference, iashur's lab Monado base `a6d31c6c1` was
+constellation patches), not a pin bump. For reference, the lab's earlier Monado base `a6d31c6c1` was
 committed 2026-09-11; the series does not apply cleanly there either (44 clean + 4 by 3-way, 28
 skipped).
 

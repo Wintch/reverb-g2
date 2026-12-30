@@ -12,8 +12,7 @@
 # back a stock dkms.conf without PATCH[] lines, DKMS rebuilds a stock module, and the stock
 # 'bpc < 8' clamp comes back: no 90 Hz on the G2, no Wayland DRM lease for the HMD. This happened
 # on 2026-11-18 (595.71.05 -> 595.112.07) and was noticed three weeks later. 'bootstrap-lab.sh
-# patch-nv' is the first-time delivery; this script is the same thing made safe to re-run after
-# a driver bump. scripts/nvidia-patch-guard.sh warns when the patches are missing.
+# patch-nv' runs this script on a first install; run it by hand after a driver bump. scripts/nvidia-patch-guard.sh warns when the patches are missing.
 #
 # Version: detected from the installed nvidia-kernel-open-dkms package. Nothing is hard-coded to
 # one driver build: the safety net is the dry run of every patch against the tree that is
@@ -23,11 +22,11 @@
 #   * refuses unless root (--check excepted), and refuses if the RUNNING nvidia module and the
 #     installed dkms package are not the same version (a reboot is pending or something is
 #     wrong; override with ALLOW_RUNNING_MISMATCH=1 if you know what you are doing)
-#   * copies the patches into the DKMS tree, then dry-runs each one on the pristine tree AND all
-#     of them in order on a throw-away copy (that is what DKMS does at build time)
+#   * dry-runs each patch on the pristine tree AND all of them in order on a throw-away copy (that
+#     is what DKMS does at build time); only then copies them into the DKMS tree
 #   * dkms.conf gets PATCH[0..n] only when it has none (backup kept), so re-running is harmless; if
-#     the build then fails or is interrupted those lines are taken out again, so that a later
-#     automatic DKMS build does not pick up patches that never passed here
+#     the build then fails or is interrupted, dkms.conf and patches/ are put back as they were, so
+#     that a later automatic DKMS build does not pick up patches that never passed here
 #   * refuses when dkms.conf lists a different set of patches than PATCH_DIR, more or fewer
 #     (RESET_PATCHES=1 replaces the list)
 #   * 'dkms build' first; 'dkms install' only if the build succeeded AND its make.log shows an
@@ -37,8 +36,8 @@
 #     lab machines, so the initrd carries its own copy and would load the stale module at boot
 #   * never reboots, never unloads or loads a module, never touches services
 #   * already patched (dkms.conf + a good build log + an installed module for every target
-#     kernel that is the file DKMS built, patch files identical to the repo's): says so and exits 0
-#     without changing anything
+#     kernel that is the file DKMS built, patch files identical to the repo's): says so and exits 0.
+#     The only thing it may change then is an initrd that still carries another module
 #
 # Environment (all optional):
 #   NV_VER=<ver>              driver version (default: installed nvidia-kernel-open-dkms; with

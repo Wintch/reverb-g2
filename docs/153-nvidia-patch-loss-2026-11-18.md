@@ -1,6 +1,6 @@
 # 153 — The NVIDIA patches were silently lost on 2026-11-18 and nobody noticed for three weeks
 
-**Found 2026-12-09** on iashur. The module running since 2026-11-18 was the **stock**
+**Found 2026-12-09** on the main VR system. The module running since 2026-11-18 was the **stock**
 595.112.07 build: none of the four patches in `patches/nvidia/` (DisplayID fixes `0001`,
 HMD lease enablement `0002`, the no-op `0003`, the 90 Hz fix `0004`) was in it. Nothing
 complained, because every check that would have caught it is a manual script that nothing
@@ -14,7 +14,7 @@ by this incident), `docs/13-bug-6bpc.md` (what `0004` fixes) and `patches/nvidia
 ## What happened
 
 All times are the machine's local time, taken from `/var/log/apt/history.log` and
-`/var/log/apt/term.log` on iashur (2026-11-18):
+`/var/log/apt/term.log` on that system (2026-11-18):
 
 | Time | Transaction | Effect |
 |---|---|---|
@@ -36,7 +36,7 @@ only ever been installed for 595.71.05.
 
 ## Evidence (commands to run on the machine)
 
-Run with `ssh iashur '<cmd>'`; none needs root. The first two show the state as it was found
+Run on the affected machine; none needs root. The first two show the state as it was found
 on 2026-12-09, before the recovery; the DKMS build log keeps showing it today for the kernel
 that was not rebuilt.
 
@@ -75,7 +75,7 @@ loaded `nvidia-modeset.ko` (below).
 What can be proven from the scripts as they were on 2026-12-09 and from the logs:
 
 - **Nothing runs them.** `scripts/pre-update-check.sh` and `scripts/post-update-verify.sh`
-  (`docs/24`) are invoked by hand. `/etc/apt/apt.conf.d/` on iashur has no hook of ours. The
+  (`docs/24`) are invoked by hand. `/etc/apt/apt.conf.d/` on that system has no hook of ours. The
   2026-11-18 change was an explicit `apt install` of a pinning package, not the
   `apt upgrade` flow the procedure describes. `pre-update-check.sh` decides "is this
   risky" from `apt list --upgradable`, which does not model a pinning-package switch.
@@ -115,9 +115,9 @@ What can be proven from the scripts as they were on 2026-12-09 and from the logs
    `# exit code: 0`, and `dkms.conf` has `PATCH[0]`..`PATCH[3]`:
 
    ```bash
-   ssh iashur 'grep -c "Applying patch" /var/lib/dkms/nvidia/595.112.07/6.12.115+deb13.1-amd64/x86_64/log/make.log'   # 4
-   ssh iashur 'grep -n "^PATCH" /usr/src/nvidia-595.112.07/dkms.conf'                                              # 0001..0004
-   ssh iashur '/usr/sbin/dkms status'
+   grep -c "Applying patch" /var/lib/dkms/nvidia/595.112.07/6.12.115+deb13.1-amd64/x86_64/log/make.log   # 4
+   grep -n "^PATCH" /usr/src/nvidia-595.112.07/dkms.conf                                              # 0001..0004
+   /usr/sbin/dkms status
    ```
 
    The modules were installed for the **running kernel only** (6.12.115). The rollback
