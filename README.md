@@ -65,7 +65,8 @@ and this project produced four confidently wrong conclusions that were all reach
   (`docs/112`).
 - **2026-12-27, on another machine** (RTX 3060 Ti, driver 595.112.13, X11, Monado in a container): `0004` alone gives a clean
   90 Hz image, worn. In the same session the head tracker moved to Basalt `805c978`, with 20 ms from camera to pose
-  against 54 ms before (`docs/154`).
+  against 54 ms before (`docs/154`). Worn again on 2026-12-30 with another RTX 3060 Ti in that machine: clean 90 Hz, although this
+  headset's USB2 link kept dropping and reconnecting.
 - A full code review of the tooling and patches on 2026-10-12 (`docs/147`) found scripts that
   failed green and several real bugs. The fixes were built and verified on hardware
   (2026-10-13): the Monado camera teardown loop (8/8 clean), the NVIDIA 0002 lease hook
