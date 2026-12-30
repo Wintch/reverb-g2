@@ -83,7 +83,9 @@ as_user_step() {
 # Installing 595-open uninstalls whatever NVIDIA driver is currently loaded. If a different
 # version is running, this is probably your working system rather than the lab.
 if [ ! -f /etc/vr-lab-machine ] && command -v nvidia-smi >/dev/null 2>&1; then
-	CURRENT_NV="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1)"
+	# From the loaded module: nvidia-smi prints its errors on stdout, where they looked like a version.
+	CURRENT_NV="$(sed -n 's/^NVRM version:.*[[:space:]]\([0-9][0-9]*\.[0-9][0-9.]*\)[[:space:]][[:space:]]*Release Build.*/\1/p; s/^NVRM version:.*Kernel Module  *\([0-9][0-9.]*\) .*/\1/p' /proc/driver/nvidia/version 2>/dev/null | head -1)"
+	[ -n "$CURRENT_NV" ] || CURRENT_NV="$(/usr/sbin/modinfo -F version nvidia 2>/dev/null | head -1)"   # installed, not loaded
 	if [ -n "$CURRENT_NV" ] && [ "$CURRENT_NV" != "$NVIDIA_VER" ]; then
 		cat >&2 <<-EOF
 		STOP. This machine is already running NVIDIA $CURRENT_NV.
@@ -212,13 +214,17 @@ apply_series() {
 		return 0
 	fi
 	[ -d "$dir/.git/rebase-apply" ] && git -C "$dir" am --abort
+	# `git am` needs a committer identity, which a fresh install does not have.
+	local ident=()
+	git -C "$dir" var GIT_COMMITTER_IDENT >/dev/null 2>&1 ||
+		ident=(-c user.name=bootstrap-lab -c user.email=bootstrap-lab@localhost)
 	while IFS= read -r line; do
 		case "$line" in '#'*|'') continue ;; esac
-		if ! git -C "$dir" am -q "$REPO_DIR/patches/$series/$line" >/dev/null 2>&1; then
+		if ! git -C "$dir" "${ident[@]}" am -q "$REPO_DIR/patches/$series/$line" >/dev/null 2>&1; then
 			git -C "$dir" am --abort 2>/dev/null
-			git -C "$dir" am -q -3 "$REPO_DIR/patches/$series/$line" || {
+			git -C "$dir" "${ident[@]}" am -q -3 "$REPO_DIR/patches/$series/$line" || {
 				git -C "$dir" am --abort 2>/dev/null
-				echo "    $line is listed as applying but did not: regenerate $list" >&2
+				echo "    $line did not apply; the reason git gives is above. If the patch is at fault, regenerate $list" >&2
 				return 1
 			}
 		fi
@@ -279,12 +285,12 @@ do_build() {
 	echo "### Basalt"
 	step "cmake basalt" cmake -S basalt -B basalt/build -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DBASALT_INSTANTIATIONS_DOUBLE=OFF || return 1
-	step "ninja basalt" ninja -C basalt/build || return 1
+	step "ninja basalt" ninja ${JOBS:+-j "$JOBS"} -C basalt/build || return 1
 
 	echo "### Monado"
 	step "cmake monado" cmake -S monado -B monado/build -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DXRT_HAVE_BASALT=ON -DXRT_FEATURE_SERVICE=ON -DXRT_FEATURE_DEBUG_GUI=ON || return 1
-	step "ninja monado" ninja -C monado/build || return 1
+	step "ninja monado" ninja ${JOBS:+-j "$JOBS"} -C monado/build || return 1
 	echo "    XRT_FEATURE_DEBUG_GUI=ON: run monado-service with XRT_DEBUG_GUI=1 for a live"
 	echo "    compositor mirror + timing panels (needs libsdl2-dev, see do_deps). Window"
 	echo "    layout persists on its own in ~/.config/monado/imgui.ini after the first run."
@@ -292,11 +298,12 @@ do_build() {
 	echo "### hello_xr (360/VR180 player)"
 	step "cmake hello_xr" cmake -S OpenXR-SDK-Source -B OpenXR-SDK-Source/build -GNinja \
 		-DBUILD_TESTS=ON -DBUILD_API_LAYERS=OFF -DBUILD_CONFORMANCE_TESTS=OFF || return 1
-	step "ninja hello_xr" ninja -C OpenXR-SDK-Source/build hello_xr || return 1
+	step "ninja hello_xr" ninja ${JOBS:+-j "$JOBS"} -C OpenXR-SDK-Source/build hello_xr || return 1
 
 	echo "### xrizer"
 	# shellcheck disable=SC1091
 	[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+	[ -z "${JOBS:-}" ] || export CARGO_BUILD_JOBS="$JOBS"
 	command -v cargo >/dev/null || {
 		echo "FAILED: no cargo. Install Rust with rustup (https://rustup.rs), then re-run '$0 build'." >&2
 		return 1
@@ -311,9 +318,9 @@ do_build() {
 	cp "$REPO_DIR/scripts/jack-in.sh" "$REPO_DIR/scripts/play360.sh" "$BASE/"
 	chmod +x "$BASE"/*.sh
 	echo
-	echo "    jack-in.sh finds the trees on its own (VR_BASE) and snapshots the monitor"
-	echo "    layout before touching any CRTC, so there are no hardcoded video outputs"
-	echo "    left. If your headset is not on DP-0, pass HMD_OUTPUT=DP-x."
+	echo "    jack-in.sh (X11) finds the trees on its own (VR_BASE) and snapshots the monitor"
+	echo "    layout before touching any CRTC. If your headset is not on DP-0, pass HMD_OUTPUT=DP-x."
+	echo "    For 90 Hz use $REPO_DIR/scripts/jack-in-wayland.sh (README, 'Daily bring-up')."
 }
 
 # --- Step: NVIDIA patches via DKMS ---------------------------------------------------------
@@ -322,61 +329,18 @@ do_patch_nv() {
 	# package, and only then the script default (nothing installed: the checks below fail).
 	local VER="${PATCH_NV_VER:-${NVIDIA_VER_ENV:-$(detect_nv_ver)}}"
 	VER="${VER:-$NVIDIA_VER}"
-	local SRC="/usr/src/nvidia-$VER"
-	# A leftover directory of a removed driver can hold only a patches/ folder: require dkms.conf.
-	[ -f "$SRC/dkms.conf" ] || { echo "$SRC/dkms.conf does not exist. Did you install the driver? ($0 nvidia)" >&2; exit 1; }
-	echo "### Patching NVIDIA $VER ($SRC)"
-
-	echo "### Project-VR patches on NVIDIA's DKMS tree"
-	$SUDO mkdir -p "$SRC/patches" || exit 1
-	$SUDO cp "$REPO_DIR/patches/nvidia/"000*.patch "$SRC/patches/" || exit 1
-
-	echo "### Dry run before touching anything"
-	local fail=0
-	for p in "$SRC/patches/"000*.patch; do
-		if $SUDO patch -d "$SRC" -p1 --dry-run --force < "$p" >/dev/null 2>&1; then
-			echo "    OK   $(basename "$p")"
-		else
-			echo "    FAIL $(basename "$p")" >&2
-			fail=1
-		fi
-	done
-	[ "$fail" = "0" ] || {
-		echo "Some patch does not apply to this tree. See docs/04-lab-90hz.md: on 610.x you" >&2
-		echo "have to drop the flatnessDetThresh hunks from 0001." >&2
+	# The installer checks everything before it changes anything, undoes a failed build and keeps a
+	# smaller set of patches chosen earlier (ONLY=...). It can be run alone, see its --help.
+	$SUDO env NV_VER="$VER" ${ONLY:+ONLY="$ONLY"} ${ALLOW_RUNNING_MISMATCH:+ALLOW_RUNNING_MISMATCH="$ALLOW_RUNNING_MISMATCH"} \
+		"$REPO_DIR/scripts/install-patched-nvidia.sh" || {
+		echo "The NVIDIA patches were not installed: the reason is above. If a patch does not apply to" >&2
+		echo "driver $VER, see docs/04-lab-90hz.md." >&2
 		exit 1
 	}
-
-	if grep -q '^PATCH\[0\]' "$SRC/dkms.conf" 2>/dev/null; then
-		echo "    dkms.conf already has $(grep -c '^PATCH\[' "$SRC/dkms.conf") PATCH[] lines, leaving them (scripts/install-patched-nvidia.sh changes the set)"
-	else
-		# dkms's PATCH[] mechanism applies to a COPY on every build, so the source tree
-		# stays clean and a kernel upgrade re-applies everything by itself.
-		$SUDO tee -a "$SRC/dkms.conf" >/dev/null <<-EOF
-		PATCH[0]="0001-nvkms-VESA-DisplayID-DSC-VSDB-spec-correctness-fixes.patch"
-		PATCH[1]="0002-nvkms-nvidia-drm-enable-Wayland-DRM-lease-of-VR-HMDs.patch"
-		PATCH[2]="0003-dp-force-maximum-link-config-for-the-HP-Reverb-G2-ED.patch"
-		PATCH[3]="0004-nvkms-do-not-clamp-to-6bpc-when-EDID-leaves-color-de.patch"
-		EOF
-		$SUDO rm -f /var/lib/reverb-g2/nvidia-patches   # all four: no reduced set for the checks to expect
-	fi
-
-	# Build first and install over the old module: a failed build then leaves the
-	# working module in place instead of a box with no nvidia module.
-	$SUDO dkms build "nvidia/$VER" -k "$(uname -r)" --force || {
-		echo "dkms build failed; the previously installed module was left in place." >&2
-		exit 1
-	}
-	$SUDO dkms install "nvidia/$VER" -k "$(uname -r)" --force || exit 1
-	# nvidia, nvidia_modeset and nvidia_drm are listed in /etc/initramfs-tools/modules on the lab
-	# machines: the initrd then carries its own copy and would load the stale module at boot.
-	if grep -qs nvidia /etc/initramfs-tools/modules && command -v update-initramfs >/dev/null 2>&1; then
-		$SUDO update-initramfs -u -k "$(uname -r)" || { echo "update-initramfs failed; do NOT reboot yet." >&2; exit 1; }
-	fi
 	echo
 	echo ">>> REBOOT. Then try 90 Hz:"
-	echo "    XRT_COMPOSITOR_DESIRED_MODE=0 ./jack-in.sh 3dof   # native 2880x1440@90"
-	echo "    (if that fails, MODE=1 = 4320x2160@90)"
+	echo "    in a GNOME session on Wayland: $REPO_DIR/scripts/jack-in-wayland.sh 1 6dof   # 4320x2160@90"
+	echo "    (mode 0 = 2880x1440@90, mode 2 = 4320x2160@60; 'jack-in-wayland.sh down' stops it)"
 	echo ">>> AND LOOK AT THE PANEL. The API reports 90 fps even when it is black."
 	echo ">>> After the reboot: scripts/verify-patched-nvidia.sh (is the loaded module the patched one?)."
 	echo ">>> Re-running this after a driver bump: scripts/install-patched-nvidia.sh (dry-runs first, --check needs no root)."

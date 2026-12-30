@@ -15,7 +15,7 @@ so `bootstrap-lab.sh sources` stopped at `0083` on any other machine; both were 
 check script now sees only the history of the base. Patches in `unapplied/` are not
 read by anything.
 
-**Pin policy.** Upstream `main` (`ec188bb13` at the time of writing) removed the
+**Pin policy.** Upstream `main` removed the
 `WMR_LEFT/RIGHT_DISPLAY_VIEW_Y_OFFSET` options (`019d9d458`) that 0072 and 0075 carry as
 context, and the controller work below conflicts with it. Do not bump the pin without
 rebasing the whole series (see `docs/18-monado-upstreaming.md`).
@@ -82,7 +82,7 @@ message of each patch lists its variables and the measurement behind it.
 | 0046 | Log the controller factory calibration |
 | 0051 | Correspondence search bounded by a per-model deadline |
 | 0056 | Blob-count swamping guard and lost-controller search decimation (default off) |
-| 0083 | `WMR_CONTROLLER_CAM_EXPOSURE_US/GAIN` manual override |
+| 0083 | `WMR_CONTROLLER_CAM_EXPOSURE_US/GAIN` manual override. The defaults in this series are the 400/1 of 0015; 6000/100 needs 0016 (unapplied) or `WMR_CONTROLLER_CAM_EXPOSURE_US=6000 WMR_CONTROLLER_CAM_GAIN=100`, which does not fix the slot mapping of 0015 |
 
 ### Head tracking (Basalt SLAM) and prediction
 
@@ -184,7 +184,7 @@ rebase changed:
 
 ## Upstream status
 
-Five MR branches were prepared from the carried patches (`docs/18`). Three MRs are merged
+Eight merge requests were opened: three are merged
 (!2971, !3021, !3036) and five are open; see `docs/18-monado-upstreaming.md` and `docs/29`.
 Of the merged ones, only !2971 corresponds to a carried patch (0010). !3021 (EuRoC playback
 camera count) and !3036 (prober string-descriptor length) have no matching entry in this

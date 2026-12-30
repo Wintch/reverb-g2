@@ -2,7 +2,10 @@
 
 ## The unpatched install runs at 60 Hz, and that is CORRECT — don't debug it
 
-There are **two Linux installs, swapped into the same physical machine**. They are not
+*(History: this describes the rig of August 2026. Since 2026-12-27 `0004` alone is known to be enough for 90 Hz on X11,
+`patches/nvidia/README.md`. The rule still holds: without `0004`, 60 Hz is the expected result.)*
+
+There were **two Linux installs, swapped into the same physical machine**. They were not
 equivalent, and the difference is entirely in `patches/nvidia/`:
 
 | | patched install | unpatched install |
@@ -211,8 +214,9 @@ SLAM work is in `docs/34`, `docs/39` and `docs/125`.
 
 ## SteamVR won't launch (and it's not our fault); OpenVR titles go through xrizer
 
-The Monado driver for SteamVR loads fine (with patch 0010's RPATH + lib bundle), but Valve's
-`vrmonitor` crashes due to a missing `libQt5Multimedia.so.5` **inside Valve's runtime container**.
+The Monado driver for SteamVR loads and sees the headset (with patch 0010's RPATH + lib bundle), but SteamVR then fails to lease
+the display (2026-08-13, GNOME on Wayland; `docs/pruebas.jsonl`, T170). An earlier attempt had stopped sooner: Valve's
+`vrmonitor` crashed due to a missing `libQt5Multimedia.so.5` **inside Valve's runtime container**.
 OpenComposite is unmaintained since 2024; the active path is **xrizer** (OpenVR reimplemented on
 top of OpenXR, runs against Monado without launching SteamVR). Traps found setting it up:
 

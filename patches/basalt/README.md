@@ -5,9 +5,9 @@ Basalt is the VIT/SLAM implementation loaded for 6DoF head tracking
 `scripts/jack-in-wayland.sh <mode> 6dof`).
 
 Base: `805c978dc317c76d6a986febd0e698d266950ff8` (2026-12-25; `df6e970` until 2026-12-27). `bootstrap-lab.sh sources` applies the 21
-files listed in `applies-on-base.txt` (22 patches, since `0020-0021` is one file). The build is
-`cmake --preset library`, which produces `libbasalt.so` without the Pangolin UI, so `SLAM_UI=1`
-does nothing. After a build, check that `libbasalt.so` exists: a failed configure can leave a
+files listed in `applies-on-base.txt` (22 patches, since `0020-0021` is one file). `bootstrap-lab.sh build`
+compiles the whole tree; `cmake --preset library` is the short way to get only `libbasalt.so`, without the Pangolin UI (with that
+one `SLAM_UI=1` does nothing). After a build, check that `libbasalt.so` exists: a failed configure can leave a
 directory that looks built.
 
 The move to this base was measured offline, in real time and worn: camera-to-pose latency 20 ms against 54 ms in the headset,

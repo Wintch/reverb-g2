@@ -63,9 +63,15 @@ and silently drops the patches**, so re-run it (or at least `scripts/nvidia-patc
 after any apt change that touches an `nvidia-*` package: `docs/153` is the incident,
 `docs/24` the procedure.
 
-`scripts/bootstrap-lab.sh patch-nv` does the same for a fresh lab install: it copies the four files into `/usr/src/nvidia-<installed version>/patches/`,
-dry-runs each one, adds `PATCH[0..3]` to `dkms.conf`, then builds and installs through DKMS. The
-patches are applied to a copy on every build, so they survive kernel upgrades. Project-VR's own
+Tested on 2026-12-30 with real DKMS in Debian 13 containers (595.112.13; the plain install also on 595.71.05). A patch that does not
+apply, a patch that breaks the build, Ctrl-C and SIGTERM in the middle of the build all leave `dkms.conf`, `patches/`, the installed modules and the
+initrd as they were, and a normal run afterwards succeeds. An initrd that still carries another module is regenerated on the next run. After
+such a failure `dkms status` says `added` until the next good run, although the installed modules are untouched, and after Ctrl-C the loop of
+`dkms` that prints dots can stay behind; it is harmless and can be killed. Not tested there: loading the modules, a reboot.
+
+`scripts/bootstrap-lab.sh patch-nv` runs the same installer as the last step of a fresh lab install: it dry-runs each patch,
+copies them into `/usr/src/nvidia-<installed version>/patches/`, adds the `PATCH[]` lines to `dkms.conf`, then builds and installs
+through DKMS. A set chosen earlier with `ONLY=` is kept. The patches are applied to a copy on every build, so they survive kernel upgrades. Project-VR's own
 route is a manual `.ko` install on Ubuntu. Plan and test protocol: `docs/04-lab-90hz.md`. On
 610.x drivers the `flatnessDetThresh` hunks of 0001 have to be dropped.
 

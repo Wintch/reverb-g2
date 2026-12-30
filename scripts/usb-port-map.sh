@@ -259,7 +259,7 @@ cmd_qualify() {
     # Said BEFORE activating, not after: the logo comes up during this step and the person is
     # looking at the visor while it does. By the time a verdict prints they have already decided
     # it worked. Measured 2026-08-19 (T231): the logo lit on a USB2-only socket that cannot
-    # carry the cameras -- "veo el logo HP" is not a pass, and it is the first thing anyone sees.
+    # carry the cameras -- "I can see the HP logo" is not a pass, and it is the first thing anyone sees.
     action usb_logo_means
     echo "3. activating the panel ($PANEL_PY activate)"
     if ! python3 "$PANEL_PY" activate >/tmp/usb-port-qualify.$$ 2>&1; then

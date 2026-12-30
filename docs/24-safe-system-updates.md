@@ -32,8 +32,8 @@ depends on.
    already confirmed present and working (`/etc/kernel/postinst.d/dkms` hook, standard
    Debian DKMS integration). This is **not inherently risky** — the `PATCH[]` lines in
    `/usr/src/nvidia-<ver>/dkms.conf` (`<ver>` = the installed driver version, see
-   `dpkg-query -W nvidia-kernel-open-dkms`; all 4 patches: the DisplayID/VESA fix, the Wayland
-   DRM lease enable, the forced max link config, and the load-bearing 6bpc-clamp fix that makes
+   `dpkg-query -W nvidia-kernel-open-dkms`; the patches you chose, by default all 4: the DisplayID/VESA fix, the Wayland
+   DRM lease enable, the forced max link config (a no-op, see `patches/nvidia/README.md`), and the load-bearing 6bpc-clamp fix that makes
    90Hz possible at all) get reapplied automatically on every rebuild *of that same driver
    version*. A rebuild for a new kernel keeps the patches; a new driver *package version*
    does not (next section). The risk is
@@ -70,7 +70,7 @@ This happened on 2026-11-18 (595.71.05 to 595.112.07) and was found three weeks 
 ```
 
 If it reports missing patches, re-apply them for the installed version (root, run by hand;
-it builds first and installs only if the build log shows all four patches applied):
+it builds first and installs only if the build log shows every chosen patch applied):
 
 ```bash
 ./scripts/install-patched-nvidia.sh --check   # every non-mutating step, no root
@@ -152,7 +152,7 @@ a real DKMS build sitting ready, not just an installed-but-untested kernel image
 ./scripts/pre-update-check.sh
 ```
 
-Records the current known-good state (kernel, driver version, confirms all 4 patches are
+Records the current known-good state (kernel, driver version, confirms the chosen patches (all 4 by default) are
 applied cleanly in the *current* build log) and flags loudly if the pending upgrade queue
 touches the kernel or anything NVIDIA/EGL-related — that's the signal to actually read the
 rest of this chapter instead of just running `apt upgrade` on autopilot.
@@ -188,7 +188,7 @@ Checks, in order, refusing to say "OK" if any of them fails:
    picked it up — a stale GRUB default can leave the old kernel booting).
 2. `dkms status` shows the nvidia module **installed for the currently running kernel**,
    not just installed for some kernel.
-3. The freshest DKMS `make.log` shows **all 4 patches** applied with no `FAILED`/reject —
+3. The freshest DKMS `make.log` shows **every chosen patch** (all 4 by default) applied with no `FAILED`/reject —
    the same check that used to be done by hand, now scripted.
 4. `scripts/verify-bpc.sh` — the bpc-specific check (this is the one load-bearing patch
    for 90Hz existing at all; the other three matter but this one is the whole ballgame).

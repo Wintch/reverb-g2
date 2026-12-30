@@ -4,7 +4,7 @@
 #   ./play360.sh video.mp4              play it on a loop (5 minutes, then quit)
 #   ./play360.sh folder/                play every video in the folder, one after another
 #   ./play360.sh -t 60 video.mp4        play for 60 seconds
-#   ./play360.sh -s foto.jpg            a still photo instead of a video
+#   ./play360.sh -s photo.jpg            a still photo instead of a video
 #   ./play360.sh -p 180 -e sbs v.mp4    force the projection / stereo layout
 #   ./play360.sh -f 180x180 v.mp4       force the arc the 180 frame covers
 #   ./play360.sh -w 45 v.mp4            width of the virtual screen, in degrees (flat mode)
@@ -12,8 +12,8 @@
 #
 # The player prints what it detected before drawing anything:
 #
-#     MODO: VR180 3D (side-by-side)
-#     Archivo: 7680x4096  ->  3840x4096 por ojo  |  59.94 fps  |  av1
+#     MODE: VR180 3D (side-by-side)
+#     File: 7680x4096  ->  3840x4096 per eye  |  59.94 fps  |  av1
 #
 # If that line is wrong the picture will still look plausible - a VR180 file read as 360 just
 # looks like a strangely cropped panorama - so check it before blaming the footage. Override
@@ -22,11 +22,11 @@
 # Transport keys (they need this script run from a real terminal, not piped or backgrounded -
 # the player reads them from stdin):
 #
-#   espacio  pause / resume            (controller: trigger)
+#   space    pause / resume            (controller: trigger)
 #   [  ]     slower / faster (0.125x .. 4x)
 #   1        normal speed
 #   h  l     seek -10s / +10s          (controller: stick X)
-#   arriba/abajo  zoom in / out        (controller: stick Y) - or ^ v on the keyboard
+#   up/down  zoom in / out             (controller: stick Y) - or ^ v on the keyboard
 #   0        normal zoom (1x)
 #   b  d     brighter / dimmer         (controller: A/B, right hand)
 #   9        normal brightness (1x)
@@ -34,9 +34,9 @@
 #   n        next video in the playlist  (controller: Y, left hand)
 #   q        quit                      (controller: hold left menu ~1.5s, red bar)
 #
-# HELLO_XR_THEME=night paints the empty space around the video black (default: light grey).
+# HELLO_XR_THEME=daylight paints the empty space around the video light grey (default: black).
 #
-# Requires the stack to be up: ./jack-in.sh 3dof
+# Requires the stack to be up: ./jack-in-wayland.sh 1 3dof (Wayland) or ./jack-in.sh 3dof (X11)
 
 set -u
 
@@ -110,7 +110,7 @@ fi
 #
 # Two launch modes, because the transport keys need the real terminal on stdin:
 #
-#  - Interactive terminal: hand hello_xr the tty so espacio/[/]/n/q work, with `timeout
+#  - Interactive terminal: hand hello_xr the tty so space/[/]/n/q work, with `timeout
 #    --foreground` as the time bound (--foreground keeps it in the tty's process group, so
 #    it can read keys and Ctrl-C reaches it). The player puts the terminal in raw no-echo
 #    mode; if it dies uncleanly (timeout's SIGTERM, Ctrl-C) the atexit restore never runs,

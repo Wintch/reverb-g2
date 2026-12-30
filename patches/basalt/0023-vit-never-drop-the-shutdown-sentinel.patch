@@ -6,8 +6,9 @@ Subject: [PATCH 21/21] vit: never drop the shutdown sentinel from the input
 
 push_frame's drop-oldest loop (0002) could pop the nullptr that finalize() and
 stop() push to end the optical flow thread. When the tracker is slower than the
-camera at shutdown, the thread then never exits: 805c978's stop() waits for it
-forever, and on the old base the destructor did. Stop accepting frames, under a
+camera at shutdown, the thread then never exits and 805c978's stop() waits for
+it forever. (On the old base, df6e970, the destructor hung in the same test; the
+cause there was not isolated, it is only assumed to be the same.) Stop accepting frames, under a
 mutex, before the first sentinel is pushed.
 
 Tested with a VIT harness that replays a G2 recording in real time and keeps

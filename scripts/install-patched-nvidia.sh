@@ -204,6 +204,13 @@ fi
 
 if [ "$ALREADY" = 1 ] && [ "$CHECK" = 0 ] && [ "${FORCE:-0}" != 1 ]; then
 	note "Already patched: dkms.conf lists all ${#PATCHES[@]} patches, the DKMS copies match $PATCH_DIR, and every target kernel (${KERNELS[*]}) has a good build installed. Nothing to do (FORCE=1 rebuilds anyway)."
+	# A run cut after `dkms install` leaves the old module in the initrd, which is the one that boots.
+	# Captured first: verify exits 1 in exactly this case, which with pipefail would hide the match.
+	SEEN="$(TMPDIR="${TMPDIR:-/var/tmp}" bash "$HERE/verify-patched-nvidia.sh" 2>/dev/null)"
+	if grep -q 'initrd copy DIFFERS' <<< "$SEEN"; then
+		note "The initrd still has another module: update-initramfs -u -k $KVER"
+		update-initramfs -u -k "$KVER" || die "update-initramfs failed for $KVER; do NOT reboot before fixing this"
+	fi
 	echo "    To check what is on disk, in the initrd and LOADED: scripts/verify-patched-nvidia.sh"
 	exit 0
 fi
@@ -217,19 +224,10 @@ if [ "$(conf_count)" -gt 0 ] && ! conf_complete; then
 		|| die "$SRC/dkms.conf has PATCH[] lines that are not from this series; fix it by hand"
 fi
 
-# --- 3. Copy patches in (real run only), dry-run each --------------------------------------
-if [ "$CHECK" = 1 ]; then
-	DRY_FROM="$PATCH_DIR"
-	note "Dry run (--check: nothing is copied or modified)"
-else
-	note "Copying patches to $SRC/patches/"
-	mkdir -p "$SRC/patches" || die "cannot create $SRC/patches"
-	for p in "${PATCHES[@]}"; do
-		cp -f "$PATCH_DIR/$p" "$SRC/patches/$p" || die "cannot copy $p"
-	done
-	DRY_FROM="$SRC/patches"
-	note "Dry run against the stock tree (nothing in $SRC is modified)"
-fi
+# --- 3. Dry-run each patch ------------------------------------------------------------------
+# From PATCH_DIR, before anything is copied: if dkms.conf already lists patches, the files in
+# $SRC/patches are what the next kernel update will build with.
+note "Dry run (nothing in $SRC is modified)"
 
 # The patches touch disjoint hunks, but DKMS applies them in order to ONE copy: reproduce that
 # on a throw-away copy so cross-patch context shifts are caught too, and also dry-run each one
@@ -244,15 +242,15 @@ mkdir "$TMPD/tree" || die "cannot create $TMPD/tree"
 cp -a "$SRC/." "$TMPD/tree/" || die "cannot copy $SRC for the sequential dry run"
 fail=0
 for p in "${PATCHES[@]}"; do
-	if patch -d "$SRC" -p1 --dry-run --force < "$DRY_FROM/$p" >/dev/null 2>&1; then
+	if patch -d "$SRC" -p1 --dry-run --force < "$PATCH_DIR/$p" >/dev/null 2>&1; then
 		echo "    OK   (pristine)    $p"
 	else
 		echo "    FAIL (pristine)    $p" >&2
-		patch -d "$SRC" -R -p1 --dry-run --force < "$DRY_FROM/$p" >/dev/null 2>&1 \
+		patch -d "$SRC" -R -p1 --dry-run --force < "$PATCH_DIR/$p" >/dev/null 2>&1 \
 			&& echo "         (it applies in reverse: the tree already contains this patch, edited in place?)" >&2
 		fail=1
 	fi
-	if patch -d "$TMPD/tree" -p1 --force < "$DRY_FROM/$p" > "$TMPD/last-patch.log" 2>&1; then
+	if patch -d "$TMPD/tree" -p1 --force < "$PATCH_DIR/$p" > "$TMPD/last-patch.log" 2>&1; then
 		echo "    OK   (sequential)  $p"
 	else
 		echo "    FAIL (sequential)  $p" >&2
@@ -262,11 +260,10 @@ for p in "${PATCHES[@]}"; do
 done
 rm -rf "$TMPD"
 if [ "$fail" != 0 ]; then
-	if [ "$CHECK" = 1 ]; then die "at least one patch does not apply cleanly to $SRC."; fi
-	die "at least one patch does not apply cleanly to $SRC. Nothing was changed except the copied patch files in $SRC/patches/."
+	die "at least one patch does not apply cleanly to $SRC. Nothing was changed."
 fi
 
-# --- 4. dkms.conf PATCH[] lines (only if absent) -------------------------------------------
+# --- 4. Copy the patches in; dkms.conf PATCH[] lines (only if absent) ------------------------
 if [ "$CHECK" = 1 ]; then
 	if [ "$ALREADY" = 1 ]; then
 		note "ALREADY PATCHED: dkms.conf lists all ${#PATCHES[@]} patches, the DKMS copies match, and ${KERNELS[*]} has a good build installed."
@@ -286,8 +283,22 @@ undo_conf() {   # the build did not succeed: put back the dkms.conf this run fou
 	[ -n "$CONF_WAS" ] && [ -f "$CONF_WAS" ] || return 0
 	cat "$CONF_WAS" > "$SRC/dkms.conf" && rm -f "$CONF_WAS" && echo "    $SRC/dkms.conf put back as it was before this run" >&2
 }
-trap 'rm -rf "$TMPD"; undo_conf' EXIT
+PATCHES_WAS=""
+undo_patches() {   # same for the patch files
+	[ -n "$PATCHES_WAS" ] && [ -d "$PATCHES_WAS" ] || return 0
+	rm -f "$SRC/patches/"*.patch
+	cp -a "$PATCHES_WAS/." "$SRC/patches/" && rm -rf "$PATCHES_WAS" && echo "    $SRC/patches put back as it was before this run" >&2
+}
+trap 'rm -rf "$TMPD"; undo_conf; undo_patches' EXIT
 trap 'exit 130' INT TERM HUP
+note "Copying patches to $SRC/patches/"
+mkdir -p "$SRC/patches" || die "cannot create $SRC/patches"
+WAS="$(mktemp -d "$TMPBASE/nv-patches-was.XXXXXX")" || die "mktemp failed in $TMPBASE"
+cp -a "$SRC/patches/." "$WAS/" || { rm -rf "$WAS"; die "cannot back up $SRC/patches"; }
+PATCHES_WAS="$WAS"
+for p in "${PATCHES[@]}"; do
+	cp -f "$PATCH_DIR/$p" "$SRC/patches/$p" || die "cannot copy $p"
+done
 if conf_complete; then
 	note "dkms.conf already has PATCH[] lines for every patch; leaving it alone"
 else
@@ -331,7 +342,9 @@ else
 	rm -f "$SET_FILE"
 fi
 [ -z "$CONF_WAS" ] || rm -f "$CONF_WAS"
-CONF_WAS=""   # built with these patches: keep the new dkms.conf from here on
+CONF_WAS=""   # built with these patches: keep the new dkms.conf and patch files from here on
+rm -rf "$PATCHES_WAS"
+PATCHES_WAS=""
 
 # --- 6. Install (only reached when every build above succeeded) ------------------------------
 for k in "${KERNELS[@]}"; do

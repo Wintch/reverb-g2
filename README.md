@@ -19,6 +19,19 @@ all of the engineering here targets Linux — that is where the headset is not s
 where the work was needed. Chapters 09, 12, 31 and `windows-kit/` are Windows-side: they exist because
 reading what Windows does to the panel is how several Linux questions got answered.
 
+## The pieces
+
+This is not one program. It is a set of patches, scripts and a manual that make several existing projects work together with
+this headset. `scripts/bootstrap-lab.sh` downloads each project at a fixed commit, applies our patches and builds it.
+
+| Piece | What it does here | What we change |
+|---|---|---|
+| NVIDIA open kernel modules | Drive the headset's DisplayPort link | `0004` fixes the bug that kept the panel dark at 90 Hz; `0001`-`0003` come from Project-VR |
+| [Monado](https://monado.freedesktop.org/) | The OpenXR runtime: talks to the headset and the controllers, and puts the image on the panel | 76 patches to its Windows Mixed Reality driver, tracking and frame pacing |
+| [Basalt](https://gitlab.freedesktop.org/mateosss/basalt) | Works out where the head is from the headset's four cameras (6DoF); a library that Monado loads | 21 patch files: latency, memory, shutdown |
+| [xrizer](https://github.com/Supreeeme/xrizer) | Lets SteamVR (OpenVR) games run on Monado, without SteamVR | 17 patches |
+| hello_xr player | A 360 / VR180 / flat video and photo player, grown from the OpenXR sample program | 25 patches |
+
 ## The one rule that matters
 
 **Verification is physical. Somebody has to put the headset on and look.**
@@ -33,15 +46,16 @@ and this project produced four confidently wrong conclusions that were all reach
 | Area | State |
 |---|---|
 | Headset display | ✅ 60 Hz via Monado direct mode, X11 and Wayland |
-| 90 Hz | ✅ clean at both native modes (2880×1440 and supersampled 4320×2160), see below |
+| 90 Hz | ✅ clean at both 90 Hz modes of the headset (4320×2160, the full panel, and 2880×1440), see below |
 | Head tracking, 3DoF | ✅ solid (IMU, `WMR_SLAM=0`) |
-| Head tracking, 6DoF | ✅ real Basalt SLAM, confirmed across multiple full game sessions (`docs/23`), with occasional divergence on long-uptime sessions (`docs/06`) |
+| Head tracking, 6DoF | ✅ real Basalt SLAM, confirmed across multiple full game sessions (`docs/23`), with occasional divergence (`docs/39`, `docs/80`) |
 | 360 / VR180 player | ✅ our own, built on `hello_xr`; 8K stereo at 60 fps |
-| Headset audio | ✅ works electrically; shares a marginal USB2 contact with the panel, see `docs/22` |
+| Headset audio | ✅ both speakers and the microphone (2026-12-30: a tone on each speaker, heard by a person and recorded by the headset's own microphone 30 to 60 dB above silence). It shares a marginal USB2 contact with the panel, see `docs/22`; `bootstrap-lab.sh deps` hides this sound card from the desktop, see below |
 | Controllers, orientation | ✅ 3DoF from the IMUs; buttons and battery fixed by the Monado series. The haptic output name resolves, but vibration over the headset tunnel does not work yet (0078, unapplied) |
 | Controllers, position (6DoF) | ⚠️ optical constellation tracking worked on a lab branch (verified in a real game), but only its first steps are in the applied series. The rest, including the ghost-pose defenses, is in `patches/monado/unapplied/` and is **not part of the build** (`docs/03`, `docs/125`) |
-| SteamVR (native) | ❌ `driver_monado` loads and sees the G2, but is blocked acquiring the display lease; xrizer is the working path |
+| SteamVR with Monado's own `driver_monado` | ❌ `driver_monado` loads and sees the G2, but is blocked acquiring the display lease; xrizer is the working path |
 | SteamVR titles (via [xrizer](https://github.com/Supreeeme/xrizer)) | ✅ multiple titles confirmed working end to end, bypassing `vrmonitor` entirely, see `docs/23` |
+| SteamVR with the Oasis driver, no Monado | ✅ on KDE Plasma under X11, with both controllers and rumble on a host Bluetooth adapter; a separate route, see `docs/138` and `docs/140` |
 | Cable/connector | ⚠️ known marginal contact (USB2 branch + panel power); reseat procedure in `docs/22` |
 
 ## Status
@@ -68,14 +82,18 @@ and this project produced four confidently wrong conclusions that were all reach
 - `applies-on-base.txt` shows that every series applies on its pinned base (Monado 76, Basalt
   21, xrizer 17, hello_xr player 25). On 2026-12-27 the four were cloned from upstream
   into an empty directory, patched and built on Debian 13 with the commands of `bootstrap-lab.sh`, and the resulting Basalt tracked
-  a recording with the configuration of `scripts/`. The package installation step on a clean machine has not been re-verified.
+  a recording with the configuration of `scripts/`. On 2026-12-30 `deps`, `sources` and `build`
+  ran in a bare Debian 13 container with a new user. That test found that `sources` failed for anyone who had never configured git,
+  with an error that blamed the patches; it is fixed. Nothing built there was run, and a Debian desktop install was not tried.
+  The same day `patch-nv` ran with real DKMS in containers, on drivers 595.71.05 and 595.112.13: it builds, installs and puts the patched
+  module in the initrd, and a patch that does not apply or an interrupted build leaves everything as it was. The modules built there were not loaded.
 
 ## What came out of this: an NVIDIA driver bug
 
 While chasing 90 Hz we root-caused a separate bug in the NVIDIA display driver, filed
 upstream as
 **[open-gpu-kernel-modules#1275](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1275)**
-(open as of 2026-08-06; check the PR for its current state):
+(still open on 2026-12-30):
 
 > `nvDpyGetOutputColorFormatInfo()` treats "the EDID did not declare a color depth" as "the
 > sink wants 6 bpc" and drives the DisplayPort link at 18 bpp. The DSI branch of the same
@@ -104,13 +122,38 @@ including how the "still open" methodology trap was found, in
 
 ## Getting started
 
+What you need:
+
+- **An NVIDIA GTX 16, RTX 20 or newer card.** The 90 Hz fix is a patch to NVIDIA's *open* kernel modules, which do not support
+  older cards. This project has only run on an RTX 3060 Ti; AMD and Intel are untested here.
+- **Debian 13**, on an install you can afford to change: the `nvidia` step replaces the NVIDIA driver. If another driver version
+  is already loaded, `bootstrap-lab.sh` refuses to run any step until you create `/etc/vr-lab-machine`.
+- The headset with its own power supply, on a DisplayPort output of the card and a USB 3 port ([`docs/00`](docs/00-hardware-usb.md)).
+- A **GNOME session on Wayland** for the launcher used below.
+- Secure Boot off. With it on you would have to sign the rebuilt modules yourself, which we have not tried.
+- About 15 GB of free disk, and memory for a C++ build: with 6 GB the default number of parallel jobs ran out of memory, and five
+  jobs fitted. `JOBS=4 ./scripts/bootstrap-lab.sh build` limits them.
+- A normal user with `sudo`, and `git`: `sudo apt install git curl`. The last component, xrizer, also needs
+  [Rust from rustup](https://rustup.rs); install it before `build`.
+
 ```bash
+git clone https://github.com/Wintch/reverb-g2.git
+cd reverb-g2
 ./scripts/bootstrap-lab.sh deps      # build dependencies, udev rules
 ./scripts/bootstrap-lab.sh nvidia    # the pinned NVIDIA driver; reboot afterwards
 ./scripts/bootstrap-lab.sh sources   # clone upstream at the pinned SHAs, apply patches
 ./scripts/bootstrap-lab.sh build     # Basalt, Monado, hello_xr, xrizer (xrizer needs Rust from rustup)
 ./scripts/bootstrap-lab.sh patch-nv  # the NVIDIA patches through DKMS; reboot afterwards
 ```
+
+`deps` adds your user to some groups: log out and in once afterwards. It also installs a WirePlumber rule that hides the headset's
+sound card from the desktop, because on our unit it reconnects all the time; to use the headset's audio, delete
+`~/.config/wireplumber/wireplumber.conf.d/51-disable-reverb-headset-audio.conf` and restart WirePlumber.
+
+`patch-nv` installs all four NVIDIA patches unless you choose fewer; the Wayland path needs `0002`. If you only want 90 Hz on X11, `0004` is enough and
+avoids the open question about `0002` described in [`patches/nvidia/README.md`](patches/nvidia/README.md):
+`ONLY=0004 ./scripts/bootstrap-lab.sh patch-nv`. A driver update removes the patches without saying so; run
+`scripts/nvidia-patch-guard.sh` after one.
 
 `sources` applies each series from its `patches/<series>/applies-on-base.txt`, generated by
 `scripts/check-series-apply.sh`. All four series apply in full: Monado (76 patches), Basalt (21 files), xrizer (17) and the hello_xr player (25).
@@ -131,7 +174,7 @@ Every session, in this order — this is the procedure, don't improvise it:
 
 `preflight.sh` checks, in order: (1) all 5 headset USB devices enumerated, (2) both
 controllers paired **and** online (power them on first — there is no hot-add, see
-`docs/03`), (3) the HMD's own DP connector actually up after `panel.py activate`. If it
+`docs/03`; without them it says NOT READY, which you can ignore if you only want to watch a video), (3) the HMD's own DP connector actually up after `panel.py activate`. If it
 says NOT READY, it also prints the concrete next action — usually a cable reseat, see the
 ladder in [`docs/22-cable-connector-diagnosis.md`](docs/22-cable-connector-diagnosis.md).
 Don't re-diagnose this in software before reading that chapter; it's exhausted.
@@ -140,11 +183,16 @@ Once `preflight.sh` says READY:
 
 ```bash
 ./scripts/jack-in-wayland.sh 1 6dof  # bring up the pipeline: mode 1 (4320x2160@90), real 6DoF SLAM
-./scripts/play360.sh <file-or-dir>   # or launch a Steam title through xrizer, see docs/23
+./scripts/play360.sh <file-or-dir>   # the simplest test: a 360 or VR180 video
+./scripts/jack-in-wayland.sh down    # stop. Always do this: a killed Monado can leave the panel lit
 ```
 
-Use `jack-in-wayland.sh`, not `jack-in.sh` (X11 path, untested at 90 Hz since the bpc
-fix). It needs the **"GNOME" entry under Wayland** at the login screen specifically —
+For a SteamVR game, Steam has to find xrizer instead of SteamVR (`~/.config/openvr/openvrpaths.vrpath`, which Steam rewrites
+when it starts) and the game needs a launch option so that it can reach Monado from Steam's container. Both are explained in
+[`docs/23`](docs/23-game-compatibility.md), with the results game by game.
+
+Use `jack-in-wayland.sh`, not `jack-in.sh`: 90 Hz on X11 works with Monado (`container-test/`, worn), but the `jack-in.sh`
+launcher itself has not been tried at 90 Hz since the fix. The Wayland one needs the **"GNOME" entry under Wayland** at the login screen specifically —
 not Plasma, not "GNOME" under X11. Nothing above is verified until a human has the
 headset on and looks — see the rule right above.
 
@@ -162,6 +210,7 @@ patches/basalt/     SLAM fixes and instrumentation
 patches/xrizer/     OpenVR-on-OpenXR fixes for SteamVR titles
 patches/hello_xr-player/   the 360/VR180 viewer
 scripts/            tooling: bring-up, EDID surgery, HID capture, diagnostics
+container-test/     a headset test in a container, for a shared GPU host
 experiments/vblank/ an example NVKMS EDID-override config
 forum-attachments/  the headset's EDID (serial zeroed) and decode, as posted to NVIDIA
 windows-kit/        Windows-side bring-up and capture tools
@@ -265,9 +314,9 @@ What would actually move this forward now:
   (`patches/monado/README.md`).
 
 If you have (or can donate) an **HP Omnicept** — same headset, plus Tobii eye-tracking —
-that matters too: Monado already treats it as a Reverb G2 at the USB level, so a 90 Hz
-result there would show whether this is a G2 problem in general or specific to our unit.
+reports are welcome: Monado already treats it as a Reverb G2 at the USB level, but nobody here has tried one.
 See [`docs/10-resources.md`](docs/10-resources.md#the-omnicept-the-same-headset-inside-with-an-extra-sensor).
 
-Everything in this repo is written in English. Measurements beat opinions: if you assert
+Everything in this repo is written in English, except the Spanish and Russian translations of the dashboard and the voice prompts that some
+scripts speak to the wearer, which are in Spanish. Measurements beat opinions: if you assert
 something, say how you measured it.

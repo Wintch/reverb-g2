@@ -5,8 +5,10 @@ Subject: [PATCH] d/wmr: WMR_CONTROLLER_CAM_EXPOSURE_US/GAIN -- manual override
  for the fixed controller-frame exposure
 
 The controller-tracking frames never adapt (WMR_AUTOEXPOSURE only drives the
-SLAM frames) and have always run the reference 6000/100. T221 (2026-08-19)
-measured in-motion constellation acceptance collapsing to ~zero (right hand:
+SLAM frames): they run fixed values. In this series those are 400/1, set by
+0015. The lab branch the measurements below come from also had 0016 (now in
+unapplied/), which sets 6000/100. T221 (2026-08-19), with 6000/100, measured
+in-motion constellation acceptance collapsing to ~zero (right hand:
 17k+ accepted samples in 15 min stationary vs +0 in a 4.9-min worn window)
 while at-rest acceptance was healthy -- 6 ms of exposure on a fast-moving hand
 smears the LED points into arcs, corrupting centroids and correspondence, and

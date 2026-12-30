@@ -205,8 +205,8 @@ Checked 2026-12-09:
   reviewing the patches; a new "any updates?" post by a user on 2026-11-21 has no reply.
 - The 6-bpc clamp is still in upstream tag 621.73.03 (`nvkms-dpy.c`, `if (info->input.u.digital.bpc < 8)`
   at line 3710).
-- The 615-port commit `d2028a13` (branch `fix-dp-6bpc-clamp-undefined-edid-depth` in a clone of
-  open-gpu-kernel-modules, dated 2026-09-17) cherry-picks cleanly onto tags 615.78.08, 620.85.02
+- The 615-port commit `d2028a13` (the head of PR 1275, branch `fix-dp-6bpc-clamp-undefined-edid-depth` of
+  `Wintch/open-gpu-kernel-modules`, dated 2026-09-17) cherry-picks cleanly onto tags 615.78.08, 620.85.02
   and 621.73.03. This was an apply-only test; **nothing was built** on those versions.
 - The four-patch 595 series does not apply to 615+ (`0001`, `0002` and `0004` fail there),
   which is why the 615 port exists.
