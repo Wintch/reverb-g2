@@ -1,4 +1,4 @@
-# 136 — G2 motion controllers on the host's Bluetooth adapter (2026-10-03)
+# 136 — G2 motion controllers on the host's Bluetooth adapter (2026-10-03, updated 2026-12-30)
 
 Answers rpavlik's comment on !2967 (note 3667686): the G2 controllers do not have to use the
 headset's radio. Re-paired to a TP-Link UB500 Plus (RTL8761B, plain `btusb` + `rtl8761bu_fw.bin`),
@@ -18,8 +18,27 @@ Controller BD addresses are deliberately not in this repo; the scripts read them
 | 3dof orientation | follows both hands |
 | `ctrl` mode (constellation) | both registered; position tracked ~36-41 % of samples in a held-in-front test (rings facing the headset: good; rings away: lost, as expected optically) |
 | Report rate | 200 Hz while in use (5 ms device tick), 20 Hz idle (50 ms) |
-| Buttons / sticks / grip / trigger | confirmed except left trigger, left Y, left Windows and both stick clicks (not captured; same parser both hands) |
-| Haptics | works over BT, see below |
+| Buttons / sticks / grip / trigger | all confirmed on both controllers (2026-12-30, below) |
+| Haptics | works over BT; how to stop it is open, see below |
+
+## BlueZ in its own container (2026-12-30)
+
+Test host: RTX 3060 Ti at a 200 W limit, NVIDIA 595.112.13 with patch 0004, X11; Monado 735e29e4e + 76 patches + 3 controller
+commits not yet published; Basalt 805c978; xrizer with our 17 patches; Proton Experimental 11.0.
+
+- The adapter is a TP-Link UB500 Plus and its BlueZ runs in a container of its own: host network, only `NET_ADMIN` and
+  `NET_BIND_SERVICE`, `no-new-privileges`, `/dev/uhid`, no host D-Bus. The definition of that container is not in this repo.
+- Both controllers paired at the first try. All buttons, triggers, grips and sticks were confirmed on both, and Monado gave them
+  the left and right roles.
+- On the Bluetooth side, the Monado container gets only the controllers' own hidraw nodes (`045e:066a`), opened by a udev rule
+  (`CONTROLLERS=1` in `container-test/host.sh`).
+- Used in two games, worn, with 3DoF hands: rotation is tracked, position is estimated. A later run had both hands in 6DoF (`docs/125` §10).
+  - Aircar: a first run without the settings `scripts/jack-in-wayland.sh` sets had stick drift and strong redraw. With dead zone 0.15, the app
+    pacer settings, 100 % scale and the title's prediction settings, the wearer judged the controllers perfect, with a slight
+    constant lag and redraw.
+  - Propagation VR: played at 90 fps.
+- Vibration: the left controller vibrated about 5 s after one command with trigger 1. The measurement was mixed with hand
+  motion, so how it stops still needs a clean retest.
 
 ## Pairing recipe (the part that cost hours)
 
@@ -133,6 +152,8 @@ on 2026-10-03: joys off → aborts cleanly; joys shaken during the wait → full
 
 ## Open
 
-Hotplug/standby recovery inside Monado (HID drop mid-session is not recovered); haptics follow-up
-above and a patch against `wmr_controller_base_set_output`; the unconfirmed controls; a long soak;
-a Steam/xrizer title with these controllers; Oasis/Ignition (needs external BT, now possible).
+Hotplug/standby recovery inside Monado: the published series does not recover from an HID drop mid-session. A commit not
+published yet does; on 2026-12-30 the right controller was switched off and on during a session and came back by itself.
+Haptics follow-up
+above (clean retest of how a vibration stops) and a patch against `wmr_controller_base_set_output`; a long soak.
+Oasis/Ignition with these controllers has since been done: docs/138.

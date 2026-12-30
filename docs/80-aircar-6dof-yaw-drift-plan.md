@@ -447,6 +447,11 @@ Worn A/B round on Aircar 6dof (same fast-turn protocol; the config stack built u
 150 cm/s, spread 25 ms, `SLAM_THREADS=6`, neck arm 100 mm (below). P2 is **not** in the global
 `basalt-g2-config.json`; promoting it needs a valid lit-room Dalí 6dof check (below).
 
+**P2 on Basalt 805c978** (replay of one short recording, 330 frames, none lost; p50 / p99): general
+config with 4 threads 11.1 / 16.9 ms, P2 with 4 threads 12.8 / 19.7 ms, P2 with 6 threads 10.9 / 17.4 ms.
+Worn in Aircar on 2026-12-30 with this profile's tracker settings and 6 threads: very little delay and redraw, no tracker
+reset. In Propagation VR (4 threads) P2 ran away by about 30 m while the headset was being put on, one more reason to keep it per title.
+
 **What is left**: the rotation-onset displacement (yaw/pitch first "moves you off the seat", then
 settles). Offline the raw VIO under J-class configs does *not* do this, so it is the prediction layer
 (neck model over the ~75 ms stale anchor) rather than the timing, and indeed the **neck-arm A/B

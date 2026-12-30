@@ -3,17 +3,20 @@
 #   host.sh prep              root: data folder, rule in /run and closed hidraw nodes in /dev (both gone at reboot)
 #   host.sh check             the container can reach the headset and no other USB or hidraw device
 #   host.sh cookie            root, with XAUTHORITY=<the X session's file>: a cookie only user 10099 can read, for step 3
-#   host.sh create <gpu|sensors|display|ab> [seconds] [x11|direct]    then: docker start -a reverb-prueba
+#   host.sh create <gpu|sensors|display|ab|game> [seconds] [x11|direct]    then: docker start -a reverb-prueba
 #   host.sh clean             root: stop and remove the container, the rule, the nodes and the cookie; the results stay
-# Settings: DATA (results folder, default /srv/reverb-prueba), IMAGE (the tag you built, default reverb-prueba:2), XUSER_DISPLAY, EXPECT_GPU (step 1 fails on any other card), HMD_MODE (1 = 90 Hz), VK_DISPLAY (output number for `direct`)
+# Settings: DATA (results folder, default /srv/reverb-prueba), IMAGE (the tag you built, default reverb-prueba:2), XUSER_DISPLAY, EXPECT_GPU (step 1 fails on any other card), HMD_MODE (1 = 90 Hz), VK_DISPLAY (output number for `direct`),
+#   CONTROLLERS (1 = also open the G2 controllers paired with the host over Bluetooth), IPC (`game`: host folder for Monado's socket, writable by user 10099, mode 2770),
+#   VR_ENV (`game`: extra VAR=value words for Monado; a title's own tracker goes in as BASALT_CFG=P2 SLAM_THREADS=6, see README.md)
 set -u
 DATA=${DATA:-/srv/reverb-prueba}; IMAGE=${IMAGE:-reverb-prueba:2}; D=${XUSER_DISPLAY:-:0}; G=10099
 RULE=/run/udev/rules.d/99-reverb-prueba.rules; NODES=/dev/reverb-prueba; COOKIE=/run/reverb-prueba.xauth; IDS="03f0:0580 045e:0659"
+PADS="045e:066a"; [ "${CONTROLLERS:-0}" = 1 ] || PADS=
 RUN=${RUN:-0}; bad=0
 do_() { if [ "$RUN" = 1 ]; then "$@" || { echo "FAILED: $*" >&2; bad=1; return 1; }; else printf '%q ' "$@"; echo; fi; }
 no() { echo "NOT OK: $*" >&2; bad=1; }
 root() { [ "$RUN" != 1 ] || [ "$(id -u)" = 0 ] || { echo "$1 needs root" >&2; exit 1; }; }
-ours() { case " $IDS " in *" $1 "*) return 0;; esac; return 1; }
+ours() { case " $IDS $PADS " in *" $1 "*) return 0;; esac; return 1; }
 hid_id() { sed -n 's/^HID_ID=[0-9A-F]*:0000\(....\):0000\(....\)$/\1:\2/p' "$1/device/uevent" | tr A-F a-f; }
 # The headset re-enumerates in use and its hidraw number moves (docs/61), so the rule follows it: every node is closed
 # unless the headset is behind that number right now.
@@ -21,7 +24,9 @@ rule() {
 	local i v p; echo 'SUBSYSTEM=="hidraw", RUN+="/usr/bin/chmod 000 '$NODES'/%k"'
 	for i in $IDS; do v=${i%:*}; p=${i#*:}
 		echo 'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="'$v'", ATTR{idProduct}=="'$p'", GROUP="'$G'", MODE="0660"'
-		echo 'SUBSYSTEM=="hidraw", ACTION!="remove", ATTRS{idVendor}=="'$v'", ATTRS{idProduct}=="'$p'", RUN+="/usr/bin/chmod 660 '$NODES'/%k"'; done; }
+		echo 'SUBSYSTEM=="hidraw", ACTION!="remove", ATTRS{idVendor}=="'$v'", ATTRS{idProduct}=="'$p'", RUN+="/usr/bin/chmod 660 '$NODES'/%k"'; done
+	# a Bluetooth controller hangs from the adapter, so it is matched by its own HID name (bus 0005)
+	for i in $PADS; do echo 'SUBSYSTEM=="hidraw", ACTION!="remove", KERNELS=="0005:'${i^^}'.*", RUN+="/usr/bin/chmod 660 '$NODES'/%k"'; done; }
 check() {
 	local d id n g m seen=" " open
 	for d in /sys/bus/usb/devices/*/idVendor; do d=${d%/idVendor}; id=$(cat "$d/idVendor"):$(cat "$d/idProduct")
@@ -33,7 +38,8 @@ check() {
 	for n in "$NODES"/hidraw*; do [ -e "$n" ] || { no "no nodes in $NODES: run prep"; break; }
 		d=/sys/class/hidraw/${n##*/}; m=$(stat -c %a "$n"); open=0; [ -e "$d" ] && ours "$(hid_id "$d")" && open=1
 		[ "$open" = 1 ] && [ "$m" != 660 ] && no "$n is the headset and is closed"; [ "$open" = 0 ] && [ "$m" != 0 ] && no "$n is open and is not the headset"; done
-	[ $bad = 0 ] && echo "# check ok: only the headset is reachable"; }
+	n=0; [ -z "$PADS" ] || for d in /sys/class/hidraw/hidraw*; do case " $PADS " in *" $(hid_id "$d") "*) n=$((n + 1)) ;; esac; done
+	[ $bad = 0 ] && echo "# check ok: only the headset is reachable${PADS:+, plus $n controller(s) connected now}"; }
 case "${1:-}" in
 prep)
 	root prep; do_ install -d -o $G -g $G -m 750 "$DATA"; do_ install -d -m 755 $NODES /run/udev/rules.d
@@ -49,7 +55,7 @@ cookie)
 	do_ bash -c 'set -eo pipefail; umask 077; rm -f "$1"; trap '\''rm -f "$1"'\'' ERR; xauth -i -f "$3" nlist "$2" | sed "s/^..../ffff/" | xauth -q -f "$1" nmerge -; [ -s "$1" ]; chown '$G:$G' "$1"' cookie $COOKIE "$D" "$XAUTHORITY" ;;
 create)
 	step=${2:-}; secs=${3:-}; how=${4:-x11}
-	case "$step" in gpu|sensors|display|ab) ;; *) echo "unknown step '$step'" >&2; exit 2;; esac
+	case "$step" in gpu|sensors|display|ab|game) ;; *) echo "unknown step '$step'" >&2; exit 2;; esac
 	case "$secs" in *[!0-9]*) echo "seconds must be a number" >&2; exit 2;; esac
 	case "$how" in x11|direct) ;; *) echo "unknown way '$how'" >&2; exit 2;; esac
 	# CPU 0 stays out of the container: a --cpus quota does not limit real-time threads, a CPU set does.
@@ -62,7 +68,11 @@ create)
 		A+=(--mount type=bind,src=/dev/bus/usb,dst=/dev/bus/usb --device-cgroup-rule 'c 189:* rw' --device-cgroup-rule "c $(awk '$2=="hidraw"{print $1; exit}' /proc/devices):* rw" --mount type=bind,src=/run/udev,dst=/run/udev,readonly)
 		for n in $(seq 0 15); do A+=(--mount "type=bind,src=$NODES/hidraw$n,dst=/dev/hidraw$n"); done
 	fi
-	case "$step" in display|ab)
+	if [ "$step" = game ]; then   # the game runs in its own container (game.sh) and reaches Monado through this folder
+		[ -d "${IPC:-}" ] || no "game needs IPC, a folder writable by user $G (mode 2770)"
+		A+=(--mount "type=bind,src=${IPC:-},dst=/run/ipc" -e XDG_RUNTIME_DIR=/run/ipc -e "VR_ENV=${VR_ENV:-}")
+	fi
+	case "$step" in display|ab|game)
 		if [ "$how" = x11 ]; then [ -f $COOKIE ] && [ -s $COOKIE ] || no "no cookie file $COOKIE: run cookie first"
 			A+=(--mount type=bind,src=/tmp/.X11-unix,dst=/tmp/.X11-unix,readonly --mount "type=bind,src=$COOKIE,dst=/tmp/xauth,readonly" -e "DISPLAY=$D" -e XAUTHORITY=/tmp/xauth)
 		else [ -n "${VK_DISPLAY:-}" ] || no "direct needs VK_DISPLAY: the first output may be the HDMI one (99 prints the list)"
@@ -71,7 +81,7 @@ create)
 	do_ "${A[@]}" "$IMAGE" "$step" ${secs:+"$secs"} ;;
 clean)   # every line runs even if one before it failed; the exit code tells
 	root clean
-	if [ "$RUN" != 1 ] || docker container inspect reverb-prueba >/dev/null 2>&1; then do_ docker stop reverb-prueba; do_ docker rm -f reverb-prueba; fi
+	for c in reverb-game reverb-prueba; do if [ "$RUN" != 1 ] || docker container inspect $c >/dev/null 2>&1; then do_ docker stop $c; do_ docker rm -f $c; fi; done
 	do_ rm -f $RULE; do_ udevadm control --reload; do_ find /dev/bus/usb -type c -group $G -exec chgrp root '{}' +
 	for i in $IDS; do do_ udevadm trigger --action=change --settle --subsystem-match=usb --attr-match=idVendor=${i%:*} --attr-match=idProduct=${i#*:}; done   # gives the host's own mode and group back
 	do_ rm -rf $NODES; if [ -d $COOKIE ]; then do_ rmdir $COOKIE; else do_ rm -f $COOKIE; fi

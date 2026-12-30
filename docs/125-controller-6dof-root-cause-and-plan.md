@@ -191,7 +191,12 @@ wearer** (`docs/124`): record one dataset, replay it through the real tracker, c
 move is what makes class A tractable, because a heading/correspondence change needs many
 iterations and each one currently costs a donning.
 
-**It does not exist yet, and one assumption to the contrary is wrong.** The G2 runs two separate
+> **Correction, 2026-12-30:** part of this path does exist. Monado's constellation tracker has its own recorder
+> (`CONSTELLATION_TRACKER_DATA_RECORDER_OUTPUT=<file>`) and a player in `monado-gui`
+> (`CONSTELLATION_TRACKER_DATASET_FILENAME`). The EuRoC recorder described below is a different one, and what is said
+> about it still holds. Three worn sessions were recorded this way (§10).
+
+**The EuRoC datasets are not that path, and one assumption to the contrary is wrong.** The G2 runs two separate
 camera streams with different exposures — `cam_sinks` for SLAM frames and `ctrl_cam_sinks` for
 controller-tracking frames (`wmr_camera.c:222-223`, pushed at :683 and :718-719). The EuRoC
 recorder is created **inside `t_tracker_slam.cpp`** (:2697), so it records the SLAM stream and
@@ -276,3 +281,27 @@ protocol was dropped because scale is closed (docs/126 §5).
 *a window with sleeping controllers or a headset on the desk is not a control, and its zeros are
 not a result.* Every claim here that came from a measurement survived; every claim that came from
 reasoning about the code was retracted.
+
+---
+
+## 10. First usable worn result (2026-12-30)
+
+Setup: Monado `735e29e4e` with the applied series and all of `patches/monado/unapplied/` except 0024, both controllers on
+a host Bluetooth adapter (`docs/136`), head in 6DoF at 90 Hz. Settings: `WMR_CONSTELLATION_CONTROLLERS=1`,
+`WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG=30`, `WMR_CONTROLLER_SOLVE_YAW_CORRECT=0.05`,
+`WMR_CONSTELLATION_YAW_PRIOR_DEG=60`, `WMR_CONSTELLATION_SEED_PRIOR=1`. One wearer, one room.
+
+| Session | What the wearer reported |
+|---|---|
+| Test scene | Smooth in gentle turns. In very fast motion, and with the hands behind the back, both hands jump to one point low on the left. A hand held still jitters by about 0.5 mm |
+| Test scene, plus holding the last seen position and smoothing it | Much better, less jitter |
+| Propagation VR, about 4 minutes, same settings | Right hand almost perfect. Left hand almost not seen. A slight forward pitch |
+
+- In the first session position was tracked in about 80 % of the samples while the hands were in use. Monado used 240 to
+  355 % of a CPU core.
+- **The left hand is not explained.** In the game the log counts about 8600 accepted optical solves for the left hand and
+  9700 for the right, so "the cameras do not see it" is not enough. The left controller had fresh cells and the right
+  one used cells.
+- The jump to a common point is the placeholder used once the last optical sample is too old. The hold and the smoothing
+  are two new options, off by default and not published yet; the lag the smoothing adds was not measured.
+- Not known: whether this repeats in another room or light, and the cause of the pitch.

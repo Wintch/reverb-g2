@@ -122,13 +122,14 @@ Connection stress test: 10 service startup cycles with controllers powered on
 
 1. **Vibration over the headset tunnel**: the output name now resolves, but the tunnelled wire command
    for the motor is not decoded. Over the host-Bluetooth path the haptics format is known and works
-   (Output report id 4, `docs/136`); a `set_output` plumbing patch for the tunnelled path is in
-   `patches/monado/unapplied/` (0078).
+   (Output report id 4; how to stop a vibration is still open, `docs/136`); a `set_output` plumbing patch
+   for the tunnelled path is in `patches/monado/unapplied/` (0078).
 2. **Positional tracking (6DoF)**: the stock WMR driver is orientation-only by code
    (`position_tracking = false`). The optical **constellation** infrastructure exists upstream
    and builds in our tree; the headset camera separates controller frames (frametype 0x2) and the
-   LED geometry is parsed from the controller's own calibration. Wiring, root causes and
-   measurements are in `docs/125` and `docs/126`.
+   LED geometry is parsed from the controller's own calibration. With the unapplied patches it was usable
+   when worn for the first time on 2026-12-30, with the left hand still failing in a game (`docs/125` §10). Wiring,
+   root causes and measurements are in `docs/125` and `docs/126`.
 3. The deep refactor of fw-read (a state machine in the dispatch instead of stealing the
    stream) — upstream already requests this in an @todo; our retries make it unnecessary in
    practice, but it's the elegant solution to propose in an MR.
@@ -165,8 +166,9 @@ pairing is ever tested from Linux, do it deliberately: `controller-pair-check.py
 ONE controller only, a recovery path ready, the other controller left paired as a live control.
 
 **Two ways to get a bond on Linux today:** (a) bond the controllers to a *host* Bluetooth adapter
-(works, `docs/136`; Monado's `wmr_bt_controller.c` then drives them, and Oasis/SteamVR does too,
-`docs/138`); (b) pair them to the *headset* radio, which still requires Windows/Oasis (this section).
+(works, all controls confirmed, `docs/136`; Monado's `wmr_bt_controller.c` then drives them, and
+Oasis/SteamVR does too, `docs/138`); (b) pair them to the *headset* radio, which still requires Windows/Oasis
+(this section).
 
 ### Reading pairing state
 

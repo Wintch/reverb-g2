@@ -108,8 +108,8 @@ numbers for the cable and the PSU are exactly the ones still missing below.
 
 ### Two units side by side — a rare direct rev1/rev2 comparison, and what it does and doesn't show
 
-Credit where due: the comparison images that drove this section came from a YouTube video,
-**"HP Reverb G2 (ВТОРАЯ РЕВИЗИЯ) ► Сравниваем с первой и аналогами"** ("HP Reverb G2 [SECOND
+Credit where due: the comparison images that drove this section came from a
+Russian-language YouTube video ("HP Reverb G2 [SECOND
 REVISION] ► Comparing with the first and analogues"), channel **VR Studio**
 (`youtube.com/@VRStudio`), <https://youtu.be/POGlHlz4qLk>. Two physical G2 revisions filmed
 side by side, labels legible — that's uncommon; most teardowns only ever show one unit.
@@ -159,6 +159,18 @@ single-PSU row above as covering only this unit.
 | USB controllers | **`07:00.3` Matisse (CPU)** — headset works; **`02:00.0` A520 chipset** — headset fails | live `lspci` |
 | Rear USB | 6 (2× USB2, USB-C, teal Gen2 Type-A, 2× Gen1 Type-A blue) | board-specific — re-derive after any board swap |
 | The gap the vendor leaves | which rear port is CPU vs chipset is not in the public spec | run `usb-port-map.sh map` |
+
+### Graphics cards
+
+Both are RTX 3060 Ti (GA104). On each, driver 595.112.13 with NVIDIA patch `0004` alone was checked worn at
+4320x2160, 90 Hz, 8 bpc ([which cards the fix is tested on](13-bug-6bpc.md#which-cards-the-fix-is-tested-on)).
+
+| item | non-LHR card | LHR card |
+|---|---|---|
+| PCI ID | `10de:2486` | `10de:2489` |
+| Model | not recorded | Palit Dual, `NE6306T019P2-190AD` |
+| Power limit | 250 W | 200 W default, 210 W max, 100 W min |
+| VBIOS | not recorded | `94.04.46.80.80` |
 
 ### Two test kits
 

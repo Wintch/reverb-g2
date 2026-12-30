@@ -8,6 +8,7 @@ B=$T/monado/build/src/xrt/targets; cp "$B/service/monado-service" "$B/cli/monado
 cp "$T/openxr/build/src/tests/hello_xr/hello_xr" "$O/vr/"; cp -L "$T/openxr/build/src/loader/libopenxr_loader.so.1" "$O/vr/lib/"
 cp -L "$T/basalt-old/build/libbasalt.so" "$O/vr/basalt-old/"; cp -L "$T/basalt-new/build/libbasalt.so" "$O/vr/basalt-new/"
 cp "$H/../scripts/basalt-g2-config.json" "$O/vr/cfg/new.json"
+cp "$H/../scripts/basalt-variants/P2.json" "$O/vr/cfg/"   # the tracker profile of titles that turn fast, see BASALT_CFG in README.md
 grep -v 'optical_flow_min_update\|vio_min_cost_decrease' "$O/vr/cfg/new.json" | sed 's/\("config.mapper_lm_lambda_max": 1000.0\),/\1/' >"$O/vr/cfg/old.json"
 python3 -m json.tool "$O/vr/cfg/old.json" >/dev/null
 cp "${PHOTO:?set PHOTO to an equirectangular JPEG}" "$O/vr/scene.jpg"   # hello_xr exits at once without its photo

@@ -52,7 +52,7 @@ and this project produced four confidently wrong conclusions that were all reach
 | 360 / VR180 player | ✅ our own, built on `hello_xr`; 8K stereo at 60 fps |
 | Headset audio | ✅ both speakers and the microphone (2026-12-30: a tone on each speaker, heard by a person and recorded by the headset's own microphone 30 to 60 dB above silence). It shares a marginal USB2 contact with the panel, see `docs/22`; `bootstrap-lab.sh deps` hides this sound card from the desktop, see below |
 | Controllers, orientation | ✅ 3DoF from the IMUs; buttons and battery fixed by the Monado series. The haptic output name resolves, but vibration over the headset tunnel does not work yet (0078, unapplied) |
-| Controllers, position (6DoF) | ⚠️ optical constellation tracking worked on a lab branch (verified in a real game), but only its first steps are in the applied series. The rest, including the ghost-pose defenses, is in `patches/monado/unapplied/` and is **not part of the build** (`docs/03`, `docs/125`) |
+| Controllers, position (6DoF) | ⚠️ optical constellation tracking was usable in a game on 2026-12-30 (right hand almost perfect, left hand still failing, `docs/125` §10), but only its first steps are in the applied series. The rest, including the ghost-pose defenses, is in `patches/monado/unapplied/` and is **not part of the build** (`docs/03`, `docs/125`) |
 | SteamVR with Monado's own `driver_monado` | ❌ `driver_monado` loads and sees the G2, but is blocked acquiring the display lease; xrizer is the working path |
 | SteamVR titles (via [xrizer](https://github.com/Supreeeme/xrizer)) | ✅ multiple titles confirmed working end to end, bypassing `vrmonitor` entirely, see `docs/23` |
 | SteamVR with the Oasis driver, no Monado | ✅ on KDE Plasma under X11, with both controllers and rumble on a host Bluetooth adapter; a separate route, see `docs/138` and `docs/140` |
@@ -65,7 +65,8 @@ and this project produced four confidently wrong conclusions that were all reach
   (`docs/112`).
 - **2026-12-27, on another machine** (RTX 3060 Ti, driver 595.112.13, X11, Monado in a container): `0004` alone gives a clean
   90 Hz image, worn. In the same session the head tracker moved to Basalt `805c978`, with 20 ms from camera to pose
-  against 54 ms before (`docs/154`). Worn again on 2026-12-30 with another RTX 3060 Ti in that machine: clean 90 Hz, although this
+  against 54 ms before (`docs/154`). Worn again on 2026-12-30 with an
+  [RTX 3060 Ti LHR](docs/63-hardware-map.md#graphics-cards) in that machine: clean 90 Hz, although this
   headset's USB2 link kept dropping and reconnecting.
 - A full code review of the tooling and patches on 2026-10-12 (`docs/147`) found scripts that
   failed green and several real bugs. The fixes were built and verified on hardware
@@ -75,7 +76,7 @@ and this project produced four confidently wrong conclusions that were all reach
 - **Still unverified:** the neck-arm sign flip of Monado 0115 (needs a blind wearer A/B), and
   a game through the patched xrizer build (0014-0017).
 - **Controller position tracking** is the main open engineering item. The unapplied Monado
-  patches need a rebase onto one base before they can be built (`patches/monado/README.md`).
+  patches build on the published series and were worn once; the left hand is the next problem (`docs/125` §10).
 - **Pairing a new controller to the headset radio** still needs Oasis on Windows. Bonding to a
   host Bluetooth adapter works on Linux (`docs/136`, `docs/03`).
 - **Monado pin:** the series stays on `735e29e4e`. Upstream moved, and bumping the pin needs a
@@ -126,7 +127,8 @@ including how the "still open" methodology trap was found, in
 What you need:
 
 - **An NVIDIA GTX 16, RTX 20 or newer card.** The 90 Hz fix is a patch to NVIDIA's *open* kernel modules, which do not support
-  older cards. This project has only run on an RTX 3060 Ti; AMD and Intel are untested here.
+  older cards. The 90 Hz fix is tested by us only on two RTX 3060 Ti cards (one LHR); on other NVIDIA cards it is expected to
+  work, not tested ([which cards](docs/13-bug-6bpc.md#which-cards-the-fix-is-tested-on)). AMD and Intel are untested here.
 - **Debian 13**, on an install you can afford to change: the `nvidia` step replaces the NVIDIA driver. If another driver version
   is already loaded, `bootstrap-lab.sh` refuses to run any step until you create `/etc/vr-lab-machine`.
 - The headset with its own power supply, on a DisplayPort output of the card and a USB 3 port ([`docs/00`](docs/00-hardware-usb.md)).
@@ -311,8 +313,8 @@ What would actually move this forward now:
   the (also resolved) flicker, not the core bug anymore.
 - **More title reports through [xrizer](https://github.com/Supreeeme/xrizer)**,
   the working SteamVR path. Results go in `docs/23`.
-- **Controller position tracking**: rebasing the unapplied Monado patches onto one base
-  (`patches/monado/README.md`).
+- **Controller position tracking**: worn reports with the unapplied Monado patches
+  (`patches/monado/README.md`, `docs/125` §10).
 
 If you have (or can donate) an **HP Omnicept** — same headset, plus Tobii eye-tracking —
 reports are welcome: Monado already treats it as a Reverb G2 at the USB level, but nobody here has tried one.

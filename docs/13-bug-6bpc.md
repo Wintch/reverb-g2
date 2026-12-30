@@ -148,6 +148,21 @@ at 90 Hz.
 It's worth checking whether this explains either of the other two HMD bugs NVIDIA has open
 (Bigscreen Beyond with DSC corruption, bug 4834531; Index/Vive with judder, bug 5372097).
 
+## Which cards the fix is tested on
+
+The defect is in driver code common to all cards, so in principle it affects any NVIDIA card with this
+headset. What has been tested and what is only expected:
+
+| Case | State |
+|---|---|
+| RTX 3060 Ti, non-LHR (`10de:2486`), driver 595.112.13, `0004` alone | **tested**, worn: 4320x2160 at 90 Hz, 8 bpc |
+| [RTX 3060 Ti LHR](63-hardware-map.md#graphics-cards) (`10de:2489`), driver 595.112.13, `0004` alone | **tested**, worn: 4320x2160 at 90 Hz, 8 bpc |
+| Any other NVIDIA card | **expected only**, not tested here |
+| The port to the 615 and later code (PR #1275) | **compile-tested only** |
+
+Another card may need more than this patch. On Windows, a report for an RTX 5070 Ti Laptop (Oasis
+driver, issue 112) says that forcing 8 bpc did not light 90 Hz there.
+
 ## Ruled out (no second root cause)
 
 With the patch active the headset reports the same state as under Windows, and the

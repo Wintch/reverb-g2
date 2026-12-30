@@ -150,9 +150,9 @@ command, stick autocenter, haptics and telemetry. Context: `docs/03`, `docs/55`,
 **Rebased on the published series (2026-11-11).** Everything in `unapplied/` except 0024 now
 applies in the order of `unapplied/applies-on-series.txt`, on top of the tip of
 `applies-on-base.txt`, with plain `git am`. The result compiles (`monado-service` and a full
-`ninja` build), and that is all that has been checked: **none of it is headset-validated**, so
-it stays out of `applies-on-base.txt` until it has been through a wearer session. What the
-rebase changed:
+`ninja` build). It has been worn once (2026-12-30, one wearer, `docs/125` §10): usable, but the left hand
+failed in a game, so it stays out of `applies-on-base.txt` until that is understood. No patch was tested on its own.
+What the rebase changed:
 
 - `0015a-0015h` are new. They are lab-full commits the series never exported (the
   controller-side half of constellation tracking: LED model and tracker registration, sample
@@ -174,8 +174,8 @@ rebase changed:
 - **0015 is applied, but it carries the values that 0016 corrects.** 0015 uses controller
   exposure slot `camera_id + tcam_count` and exposure/gain 400/1, which were measured to be
   wrong. The fix (flat `+2`, 6000/100, and a clock-domain fix) is 0016, now rebased onto this
-  series (with 0017 and the controller-side `0015a-0015h`) and compile-tested, but **not
-  headset-validated**: it needs a headset A/B before it moves into the series. The tree
+  series (with 0017 and the controller-side `0015a-0015h`) and worn once with the whole set, but **never
+  compared on its own**: it needs a headset A/B before it moves into the series. The tree
   `bootstrap-lab.sh` builds therefore still has the controller-frame path of 0015, which is
   gated by `WMR_CONSTELLATION_CONTROLLERS`, and controller position tracking from this series
   is unreliable.

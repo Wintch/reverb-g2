@@ -4,6 +4,7 @@
 #   sensors [s]    step 2: the real headset's sensors and cameras, no image; old and new Basalt, s seconds each
 #   display [s]    step 3: image in the headset, new Basalt, s seconds
 #   ab [s]         step 3: blind comparison, rounds A B B A of s seconds; open nothing in /data/<run> before the verdict is written
+#   game [s]       step 3 for a game outside the container: only Monado, for s seconds; its socket is in XDG_RUNTIME_DIR
 # HMD_MODE = 2 for 4320x2160 at 60 Hz (default), 1 for 90 Hz, which needs the patched NVIDIA driver (patches/nvidia).
 # DISPLAY set = take the headset output through X11; unset = Vulkan display VK_DISPLAY without X (host session stopped).
 set -u -m -o pipefail   # -m: each job is a process group, so a stop reaches all of it
@@ -29,8 +30,10 @@ start() {  # start <log name> VAR=value...
 	say "service did not come up:"; tail -15 "$log"; stop; return 1; }
 slam() {   # slam <old|new> <csv dir>: the same tracking settings for both, only the library and its config differ
 	mkdir -p "$2"
-	printf 'show-gui=0\nconfig-path="%s"\nmarg-data=""\nprint-queue=0\nuse-double=0\ndeterministic=0\nnum-threads=4\n' "$V/cfg/$1.json" >"$2/basalt.toml"
-	SLAM=(WMR_SLAM=1 WMR_CONSTELLATION_CONTROLLERS=0 VIT_SYSTEM_LIBRARY_PATH=$V/basalt-$1/libbasalt.so SLAM_CONFIG="$2/basalt.toml" SLAM_CONFIG_PIPELINE_ONLY=1
+	local c=$1 n=4 h=0 kv; [ "$STEP" != game ] || for kv in ${VR_ENV:-}; do case $kv in BASALT_CFG=*) c=${kv#*=} ;; SLAM_THREADS=*) n=${kv#*=} ;; WMR_CONSTELLATION_CONTROLLERS=*) h=${kv#*=} ;; esac; done   # a title's own tracker profile
+	[ -f "$V/cfg/$c.json" ] || { say "no tracker profile '$c'"; return 1; }
+	printf 'show-gui=0\nconfig-path="%s"\nmarg-data=""\nprint-queue=0\nuse-double=0\ndeterministic=0\nnum-threads=%d\n' "$V/cfg/$c.json" "$n" >"$2/basalt.toml"
+	SLAM=(WMR_SLAM=1 WMR_CONSTELLATION_CONTROLLERS=$h VIT_SYSTEM_LIBRARY_PATH=$V/basalt-$1/libbasalt.so SLAM_CONFIG="$2/basalt.toml" SLAM_CONFIG_PIPELINE_ONLY=1
 	      SLAM_FILTER=one_euro SLAM_FILTER_ROT_MIN_CUTOFF=20 SLAM_WRITE_CSVS=1 SLAM_CSV_PATH="$2/"); }
 reach() {   # both USB branches must be there and open, or Monado silently falls back to a simulated headset
 	local d id n seen=" "; WHY=
@@ -66,9 +69,15 @@ image() {  # image <label> <old|new> <seconds>
 	headset || return 1
 	if [ -n "${DISPLAY:-}" ]; then T+=(XRT_COMPOSITOR_FORCE_NVIDIA_DISPLAY="HP Inc." WMR_DISPLAY_INIT_SLEEP_SECONDS=6)
 	else wake && job sleep 8 || return 1; T+=(XRT_COMPOSITOR_FORCE_VK_DISPLAY="${VK_DISPLAY:?}" WMR_DISPLAY_INIT_SLEEP_SECONDS=2); fi
+	# dead zone and pacer as scripts/jack-in-wayland.sh, scale as the titles in scripts/vr-launcher.py: without the dead zone the sticks steer by themselves, without
+	# the pacer setting a game can lock to 45 fps, and Monado's default of 140 % resolution overloads this card
+	[ "$STEP" != game ] || T+=(WMR_STICK_DEADZONE=0.15 U_PACING_APP_PIPELINED=true U_PACING_APP_USE_MIN_FRAME_PERIOD=true XRT_COMPOSITOR_SCALE_PERCENTAGE=100 ${VR_ENV:-})
 	python3 $V/panelstat.py $(($3 + 60)) >"$RUN/$1-panel.txt" 2>&1 & p=$!
-	slam "$2" "$RUN/$1"; start "$1" "${T[@]}" "${SLAM[@]}" && { [ -z "${DISPLAY:-}" ] || free "$RUN/$1.log"; } && real "$RUN/$1.log" && lit "$RUN/$1.log" || { stop; kill $p; return 1; }
-	say "$1: scene for $3 s"; job scene "$3" "$RUN/$1-scene.log"; o=$?; say "$1: scene ended rc=$o"
+	slam "$2" "$RUN/$1" && start "$1" "${T[@]}" "${SLAM[@]}" && { [ -z "${DISPLAY:-}" ] || free "$RUN/$1.log"; } && real "$RUN/$1.log" && lit "$RUN/$1.log" || { stop; kill $p; return 1; }
+	grep -aE '^\s*(left|right): ' "$RUN/$1.log" | tail -2 | tee -a "$RUN/run.txt"
+	if [ "$STEP" = game ]; then chmod 660 "$SOCK"; say "READY for the game, $3 s"; local w=$SVC   # ends early if the service dies
+		job bash -c 'for ((i = 0; i < $1; i++)); do kill -0 $2 2>/dev/null || exit 1; sleep 1; done' _ "$3" "$w"; o=$?
+	else say "$1: scene for $3 s"; job scene "$3" "$RUN/$1-scene.log"; o=$?; say "$1: scene ended rc=$o"; fi
 	kill -0 "$SVC" 2>/dev/null || { say "$1: the service died during the scene"; o=1; }; stop; kill $p
 	grep -v 'refresh=0 ' "$RUN/$1-panel.txt" | cut -d'|' -f1 | tail -3 | tee -a "$RUN/run.txt"; return $o; }
 rc=0
@@ -84,11 +93,12 @@ sensors)
 	for a in old new; do slam $a "$RUN/$a"; start $a XRT_COMPOSITOR_NULL=1 "${SLAM[@]}" && real "$RUN/$a.log" || { rc=1; stop; continue; }
 		job sleep 3; say "$a: move the headset slowly for ${2:-40} s"; job poll "${2:-40}" "$RUN/$a.csv" || rc=1; stop; done
 	python3 $V/timing.py "$RUN/old" "$RUN/new" | tee -a "$RUN/run.txt" ;;
+game) image game new "${2:-1800}" || rc=1; python3 $V/timing.py "$RUN/game" | tee -a "$RUN/run.txt" ;;
 display) image scene new "${2:-60}" || rc=1; python3 $V/timing.py "$RUN/scene" | tee -a "$RUN/run.txt" ;;
 ab)
 	if [ $((RANDOM % 2)) = 0 ]; then A=old B=new; else A=new B=old; fi; echo "A=$A B=$B" >"$RUN/key.txt"; i=0
 	for l in A B B A; do i=$((i + 1)); say "round $i of 4: $l"; image $i-$l ${!l} "${2:-120}" || rc=1; done
 	say "done. Write down the wearer's verdict BEFORE opening key.txt; then: timing.py on $RUN/[1-4]-*" ;;
-*) echo "usage: gpu | sensors [s] | display [s] | ab [s]"; exit 2 ;;
+*) echo "usage: gpu | sensors [s] | display [s] | ab [s] | game [s]"; exit 2 ;;
 esac
 stop; dark; say "finished rc=$rc, results in $RUN"; exit $rc

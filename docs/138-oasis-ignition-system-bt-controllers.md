@@ -138,7 +138,7 @@ The only configuration that got a picture on this rig. What it took (`scripts/ja
   the controllers awake within ~120 s, otherwise it reports a controller-specific cause although SteamVR is healthy.
 - **LEDs are brighter under Oasis:** the Windows driver sends its own LED pulse train (the command docs/136 shows Monado can now send over BT, at a flat intensity).
 - **Buttons.** Raw checks over the BT hidraw showed the right controller sends menu (byte1 bit 0x04) and Windows (0x02); the left sends menu, Windows, X and the
-  trigger. Left Y, stick click and grip were not seen (unconfirmed, not broken). So whatever went wrong with menu/Windows in SteamVR happens after the controller:
+  trigger. Left Y, stick click and grip were not seen in those checks; all controls were confirmed later under Monado (docs/136). So whatever went wrong with menu/Windows in SteamVR happens after the controller:
   - Oasis' `mixedreality_hpcontroller_profile.json` exposes trigger, grip, joystick (+click), emulated trackpad, A/B/X/Y, `application_menu`, pose, haptic; there is no `/input/system`.
   - The profile/legacy bindings come from the original Microsoft driver folder (`.../MixedRealityVRDriver/resources/input/`, still in `external_drivers`).
   - `application_menu` is the application's menu button; the SteamVR dashboard uses the separate system button.
@@ -179,7 +179,6 @@ next game says "waiting for VR device". Same family as the visor-end contact fau
 - No sound in the headset in the first Oasis game (audio was mostly in the headset later, with speaker flips on hub bounces).
 - Frame rate at maximum quality (felt below 90 fps in Propagation VR): not measured; the room-setup client's compositor stats (`543945 dropped`) are unexplained.
 - Menu / Windows buttons inside SteamVR: controller side verified, SteamVR side not; test `use_windows_key = 1` with a short tap in SteamVR Home.
-- Left Y, stick click and grip raw confirmation.
 - Haptics: capturing the report Oasis writes to the controller (btmon, needs sudo and a real terminal) would give the real waveform indices and resolve docs/136's open questions.
 - A persistent no-sudo fix for "the desktop grabs the headset": `xrandr --output DP-0 --set non-desktop 1` is untested; the guard works without it.
 - Hybrid (Oasis controllers + Monado display) stays a fallback; not needed so far.

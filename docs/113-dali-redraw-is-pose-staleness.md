@@ -39,7 +39,9 @@ Separate axis, same day. After a GPU swap the rig ran on a 210 W power cap, and 
 longer reproduced its 250 W sign-off: **2/8** 20-second windows ≥ 89 fps versus 6/8 before, with
 fps tracking time-at-cap through the clock. At scale 85: **7/8** windows ≥ 89 fps, spread 0.55 —
 better than the original approval. Worn verdict: plays very well, the lower resolution is not
-bothersome.
+bothersome. A second title, Propagation VR (2026-12-30, 200 W limit), points the same way: frames late
+by more than 1 ms fell from 12.9 % at scale 100 to 6.8 % at 85 and no redraw was seen, though latency
+felt higher and the two sessions were not identical play ([23](23-game-compatibility.md)).
 
 **Never sign off a title's GPU headroom from an unworn capture.** An unworn pass the same morning said the
 210 W cap was not the constraint; the worn pass reversed it (35 % of samples at the cap, clock

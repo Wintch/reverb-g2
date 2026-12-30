@@ -25,6 +25,10 @@ original G2 work in Project-VR. The bpc root cause and the 90 Hz fix are 0004 fr
 repo (`docs/13-bug-6bpc.md`). Project-VR was validated on an
 RTX 4080 (Ada); this repo tests Ampere (GA104, RTX 3060 Ti).
 
+**Cards.** `0004` is tested by us only on two RTX 3060 Ti cards (`10de:2486` and the
+[LHR `10de:2489`](../../docs/63-hardware-map.md#graphics-cards)); on any other NVIDIA card it is expected to work, not tested
+([details](../../docs/13-bug-6bpc.md#which-cards-the-fix-is-tested-on)).
+
 ## 0002 changes made here
 
 The original CREATE_LEASE hook leaked one `drm_master` reference per lease and held
