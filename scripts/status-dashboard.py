@@ -340,7 +340,8 @@ ACTIONS = {
         "cmd": [f"{HOME}/vr/hmd-audio.sh", "both"],
         "cwd": f"{HOME}/vr",
     },
-    # Spoken cues (voice-guide.py, espeak-ng, Spanish speech). Play through whatever sink is
+    # Spoken cues (espeak-ng, Spanish speech). ~/vr/voice-guide.py is a local script that is not in
+    # this repository: without it these buttons only report an error. Play through whatever sink is
     # active -- route audio first (headset for in-visor cues, external for the "put on the headset" cue).
     "voz-ponete": {
         "label": "🔊 Cue: put on the headset",
@@ -1506,112 +1507,12 @@ PAGE = """<!doctype html>
 <script>
 // ---- i18n -------------------------------------------------------------------
 // Pattern: an I18N object keyed by
-// lang, data-i18n attributes on static elements, a t() helper for JS-built
+// lang (read by the server from locales/<lang>.json next to this script), data-i18n attributes on static elements, a t() helper for JS-built
 // strings, localStorage for per-browser persistence, no page reload on switch.
 // Scope, deliberately: this covers static chrome (headers, guide, command-centre
 // and playlist labels) -- the heavily dynamic per-tick telemetry text in tick()
 // and renderAudioDevices() is NOT localized yet, that's a separate future pass.
-const I18N = {
-  en: {
-    h1: "VR lab",
-    h1_sub: "HP Reverb G2 lab status",
-    dot_session: "SESSION", dot_audio: "AUDIO", dot_hw: "HARDWARE",
-    session_h2: "Session", access_h2: "Diagnostics",
-    ag_system: "System", ag_voice: "Voice cues",
-    demos_approved_label: "Approved for guests", demos_other_label: "In testing -- do not offer to guests",
-    preview_h2: "Headset preview",
-    preview_empty: "no window to preview (start a game/player)",
-    audio_h2: "Audio outputs -- check one, another, or several (duplicate); per-device volume",
-    vitals_h2: "Vitals -- live session trend (technician view, not a log)",
-    cc_h2: "Command centre -- headset & user",
-    playlist_h2: "Demo round (playlist) -- sequence with \\"next title\\" voice cue + clean teardown between each",
-    demos_h2: "Demos -- one button per title + head-tracking mode (only \\"approved\\" goes to guests)",
-    guide_h2: "Operator guide (standing, every guest)",
-    guide_1: "<b>Audio</b>: the \\"audio\\" toggle above must read <b>headset</b> before handing over (130%). If sound vanishes mid-session the stream got orphaned by a USB re-enumeration -- click \\"Audio -&gt; headset\\" again, it re-routes live.",
-    guide_2: "<b>Window focus</b>: the game's desktop window must be <b>focused</b> or Wine drops gamepad + audio (only head tracking keeps working). If a guest says \\"no sound / pad dead\\", click the game window first, don't debug.",
-    guide_3: "<b>Fast head turns (6dof only)</b>: yaw is the weak axis -- a quick side-to-side look drifts the seat. Tell the guest <b>\\"press A\\"</b> the moment you see it, don't wait for them to notice.",
-    guide_4: "<b>Light</b>: no automated low-light warning exists. Dim room = tracking runaways in the first ~75 s. Check the room before each 6dof session.",
-    guide_5: "<b>Between titles</b>: \\"Stop all games\\" then wait for the session card to read IDLE before the next demo button. Never launch a second title on top of a live one.",
-    cc_active_user: "Active user", cc_new_user_ph: "new user", cc_add_btn: "+ add",
-    cc_adjustable: "Adjustable (per user)", cc_brightness: "brightness", cc_height: "height (m)",
-    cc_dof: "preferred DoF", cc_mapping: "controller mapping", cc_notes: "notes",
-    cc_resting_delay: "\\"resting\\" alert delay",
-    cc_voice_gender: "alert voice", cc_audio_guide: "audio guide",
-    cc_save_btn: "Save user", cc_fixed: "Fixed (not changeable on this headset)", cc_lang: "language",
-    cc_edit_profile: "edit profile",
-    pl_name_label: "Name:", pl_name_default: "Demo round",
-    pl_auto_btn: "▶ Auto round (all, recommended)", pl_custom_btn: "▶ Fire selection",
-    pl_hint: "\\"Next title\\" voice cue + clean teardown between each. Pausable / stoppable once launched.",
-    pl_pause: "⏸ Pause (won't start the next one)", pl_resume: "▶ Resume",
-    pl_skip: "⏭ Skip", pl_stop: "⏹ Stop and clear the round",
-  },
-  es: {
-    h1: "VR lab",
-    h1_sub: "estado del lab HP Reverb G2",
-    dot_session: "SESIÓN", dot_audio: "AUDIO", dot_hw: "HARDWARE",
-    session_h2: "Sesión", access_h2: "Diagnóstico",
-    ag_system: "Sistema", ag_voice: "Voz",
-    demos_approved_label: "Aprobado para invitados", demos_other_label: "En prueba -- no ofrecer a invitados",
-    preview_h2: "Vista previa del casco",
-    preview_empty: "no hay ventana para previsualizar (arrancá un juego/player)",
-    audio_h2: "Salidas de audio -- marcá una, otra, o varias (duplicado); volumen por dispositivo",
-    vitals_h2: "Vitales -- tendencia en vivo de la sesión (vista técnica, no un log)",
-    cc_h2: "Centro de comando -- casco & usuario",
-    playlist_h2: "Ronda de demo (playlist) -- secuencia con voz \\"próximo título\\" + teardown limpio entre cada uno",
-    demos_h2: "Demos -- un botón por título + modo de head-tracking (solo \\"approved\\" se muestra a invitados)",
-    guide_h2: "Guía del operador (permanente, para cada invitado)",
-    guide_1: "<b>Audio</b>: el toggle de \\"audio\\" de arriba tiene que decir <b>headset</b> antes de entregar el casco (130%). Si el sonido desaparece a mitad de sesión, el stream quedó huérfano por una re-enumeración de USB -- hacé clic en \\"Audio -&gt; headset\\" de nuevo, re-rutea en vivo.",
-    guide_2: "<b>Foco de ventana</b>: la ventana de escritorio del juego tiene que estar <b>enfocada</b> o Wine deja de mandar el gamepad + audio (solo el head tracking sigue andando). Si un invitado dice \\"no hay sonido / el pad no anda\\", hacé clic en la ventana del juego primero, no debuguees.",
-    guide_3: "<b>Giros rápidos de cabeza (solo 6dof)</b>: el yaw es el eje débil -- un giro rápido de lado a lado hace driftear el asiento. Decile al invitado <b>\\"apretá A\\"</b> apenas lo veas, no esperes a que se dé cuenta.",
-    guide_4: "<b>Luz</b>: no existe una alerta automática de poca luz. Sala oscura = descontroles de tracking en los primeros ~75 s. Revisá la sala antes de cada sesión 6dof.",
-    guide_5: "<b>Entre títulos</b>: \\"Stop all games\\" y después esperá a que la tarjeta de sesión diga IDLE antes del próximo botón de demo. Nunca lances un segundo título encima de uno en vivo.",
-    cc_active_user: "Usuario activo", cc_new_user_ph: "nuevo usuario", cc_add_btn: "+ agregar",
-    cc_adjustable: "Ajustable (por usuario)", cc_brightness: "brillo", cc_height: "altura (m)",
-    cc_dof: "DoF preferido", cc_mapping: "mapeo de controles", cc_notes: "notas",
-    cc_resting_delay: "demora aviso \\"en la mesa\\"",
-    cc_voice_gender: "voz del aviso", cc_audio_guide: "guía de audio",
-    cc_save_btn: "Guardar usuario", cc_fixed: "Fijo (no modificable en este casco)", cc_lang: "idioma",
-    cc_edit_profile: "editar perfil",
-    pl_name_label: "Nombre:", pl_name_default: "Ronda demo",
-    pl_auto_btn: "▶ Ronda automática (todo, recomendada)", pl_custom_btn: "▶ Disparar selección",
-    pl_hint: "Voz \\"próximo título\\" + teardown limpio entre cada uno. Pausable / detenible una vez lanzada.",
-    pl_pause: "⏸ Pausa (no arranca el próximo)", pl_resume: "▶ Reanudar",
-    pl_skip: "⏭ Saltear", pl_stop: "⏹ Detener y limpiar la ronda",
-  },
-  ru: {
-    h1: "VR lab",
-    h1_sub: "статус лаборатории HP Reverb G2",
-    dot_session: "СЕССИЯ", dot_audio: "АУДИО", dot_hw: "ЖЕЛЕЗО",
-    session_h2: "Сессия", access_h2: "Диагностика",
-    ag_system: "Система", ag_voice: "Голосовые подсказки",
-    demos_approved_label: "Одобрено для гостей", demos_other_label: "На тестировании -- не предлагать гостям",
-    preview_h2: "Предпросмотр с гарнитуры",
-    preview_empty: "нет окна для предпросмотра (запустите игру/плеер)",
-    audio_h2: "Аудиовыходы -- отметьте один, другой или несколько (дублирование); громкость по устройству",
-    vitals_h2: "Показатели -- тренд сессии в реальном времени (вид для техника, не лог)",
-    cc_h2: "Панель управления -- гарнитура и пользователь",
-    playlist_h2: "Демо-раунд (плейлист) -- последовательность с голосовым объявлением «следующий тайтл» + чистое завершение между показами",
-    demos_h2: "Демо -- одна кнопка на тайтл + режим head-tracking (гостям показываются только «approved»)",
-    guide_h2: "Руководство оператора (постоянное, для каждого гостя)",
-    guide_1: "<b>Звук</b>: переключатель «audio» вверху должен показывать <b>headset</b> перед передачей гарнитуры (130%). Если звук пропал посреди сессии -- поток осиротел из-за пере-энумерации USB, нажмите «Audio -&gt; headset» ещё раз, маршрут перестроится на лету.",
-    guide_2: "<b>Фокус окна</b>: окно игры на рабочем столе должно быть <b>в фокусе</b>, иначе Wine перестаёт передавать геймпад и звук (продолжает работать только head tracking). Если гость говорит «нет звука / пад не работает» -- сначала кликните по окну игры, не отлаживайте.",
-    guide_3: "<b>Быстрые повороты головы (только 6dof)</b>: yaw -- слабая ось, быстрый взгляд из стороны в сторону сдвигает «сиденье». Скажите гостю <b>«нажми A»</b> в момент, когда это заметите, не ждите, пока заметит он.",
-    guide_4: "<b>Освещение</b>: автоматического предупреждения о слабом освещении нет. Тёмная комната = сбои трекинга в первые ~75 с. Проверяйте освещение перед каждой 6dof-сессией.",
-    guide_5: "<b>Между тайтлами</b>: нажмите «Stop all games» и дождитесь статуса IDLE в карточке сессии перед следующей кнопкой демо. Никогда не запускайте второй тайтл поверх работающего.",
-    cc_active_user: "Активный пользователь", cc_new_user_ph: "новый пользователь", cc_add_btn: "+ добавить",
-    cc_adjustable: "Настраиваемое (по пользователю)", cc_brightness: "яркость", cc_height: "рост (м)",
-    cc_dof: "предпочитаемый DoF", cc_mapping: "раскладка контроллеров", cc_notes: "заметки",
-    cc_resting_delay: "задержка \\"на столе\\"",
-    cc_voice_gender: "голос оповещений", cc_audio_guide: "аудио-гид",
-    cc_save_btn: "Сохранить пользователя", cc_fixed: "Фиксировано (нельзя изменить на этой гарнитуре)", cc_lang: "язык",
-    cc_edit_profile: "редактировать профиль",
-    pl_name_label: "Название:", pl_name_default: "Демо-раунд",
-    pl_auto_btn: "▶ Автораунд (всё, рекомендуется)", pl_custom_btn: "▶ Запустить выбранное",
-    pl_hint: "Голосовое объявление «следующий тайтл» + чистое завершение между показами. Можно приостановить / остановить после запуска.",
-    pl_pause: "⏸ Пауза (следующий не запустится)", pl_resume: "▶ Продолжить",
-    pl_skip: "⏭ Пропустить", pl_stop: "⏹ Остановить и очистить раунд",
-  },
-};
+const I18N = __I18N_JSON__;
 let currentLang = 'en';
 function t(key) { return (I18N[currentLang] && I18N[currentLang][key]) || I18N.en[key] || key; }
 function applyLang(lang, opts) {
@@ -1622,7 +1523,9 @@ function applyLang(lang, opts) {
   document.querySelectorAll('[data-i18n]').forEach(el => {
     const key = el.getAttribute('data-i18n');
     const val = I18N[lang][key];
-    if (val != null) el.innerHTML = val;
+    // A key with no translation gets the element's own HTML back, not the previous language's.
+    if (el.dataset.builtin === undefined) el.dataset.builtin = el.innerHTML;
+    el.innerHTML = val != null ? val : el.dataset.builtin;
   });
   try { localStorage.setItem('g2-dashboard-lang', lang); } catch(e) {}
   const sel = document.getElementById('cc-lang');
@@ -2521,6 +2424,69 @@ refreshUserCenter();
 tick();
 </script>
 </body></html>"""
+
+
+# Translations of the page: locales/<lang>.json beside this script. en.json is the reference;
+# the other languages fall back to it, whole file or key by key.
+LOCALES_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "locales")
+PAGE_LANGS = ("en", "es", "ru")
+# English for the keys the page reads through t(): those elements have no built-in HTML, so
+# without this a missing en.json would show raw key names. en.json overrides it.
+BUILTIN_EN = {
+    "pl_name_label": "Name:",
+    "pl_name_default": "Demo round",
+    "pl_auto_btn": "▶ Auto round (all, recommended)",
+    "pl_custom_btn": "▶ Fire selection",
+    "pl_hint": "\"Next title\" voice cue + clean teardown between each. Pausable / stoppable once launched.",
+    "pl_pause": "⏸ Pause (won't start the next one)",
+    "pl_resume": "▶ Resume",
+    "pl_skip": "⏭ Skip",
+    "pl_stop": "⏹ Stop and clear the round",
+    "cc_active_user": "Active user",
+    "cc_new_user_ph": "new user",
+    "cc_add_btn": "+ add",
+    "cc_brightness": "brightness",
+    "cc_lang": "language",
+    "cc_adjustable": "Adjustable (per user)",
+    "cc_height": "height (m)",
+    "cc_dof": "preferred DoF",
+    "cc_mapping": "controller mapping",
+    "cc_notes": "notes",
+    "cc_resting_delay": "\"resting\" alert delay",
+    "cc_voice_gender": "alert voice",
+    "cc_audio_guide": "audio guide",
+    "cc_save_btn": "Save user",
+    "cc_fixed": "Fixed (not changeable on this headset)",
+}
+
+
+def read_locale(lang, folder=LOCALES_DIR):
+    """The page's strings for one language; {} and a log line if the file is missing or broken."""
+    path = os.path.join(folder, f"{lang}.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            table = json.load(f)
+        if not isinstance(table, dict) or not all(isinstance(v, str) for v in table.values()):
+            raise ValueError("not an object of strings")
+    except (OSError, ValueError, RecursionError) as e:
+        fallback = "the built-in English" if lang == "en" else "English"
+        print(f"status-dashboard: cannot load {path} ({e}); using {fallback}", file=sys.stderr, flush=True)
+        return {}
+    # "voice_*" keys are spoken by the shell scripts, the page has no use for them.
+    return {k: v for k, v in table.items() if not k.startswith("voice_")}
+
+
+def i18n_script_literal(folder=LOCALES_DIR):
+    """All languages as a literal that is safe inside <script>: ASCII only, and no "<", ">" or
+    "&", so no string can close the element or open a comment."""
+    tables = {lang: read_locale(lang, folder) for lang in PAGE_LANGS}
+    tables["en"] = {**BUILTIN_EN, **tables["en"]}
+    merged = {lang: {**tables["en"], **table} for lang, table in tables.items()}
+    text = json.dumps(merged)
+    return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+PAGE = PAGE.replace("__I18N_JSON__", i18n_script_literal())
 
 
 class Handler(BaseHTTPRequestHandler):
