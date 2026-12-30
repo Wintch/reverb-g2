@@ -291,6 +291,32 @@ bt_ctrl_nodes() {
     done
     echo "$n"
 }
+# Spoken prompts: locales/<lang>.json beside this script, voice language VR_LANG (default es).
+# Sets VOICE_LANG and VOICE_TEXT. Falls back to en.json, then to the English text passed in.
+voice_prompt() {
+    local out
+    out=$(python3 -I - "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/locales" "${VR_LANG:-es}" "$1" "$2" <<'PY'
+import json, sys
+folder, lang, key, default = sys.argv[1:]
+sys.stdout.reconfigure(encoding="utf-8")
+for code in (lang, "en"):
+    try:
+        with open(f"{folder}/{code}.json", encoding="utf-8") as f:
+            text = json.load(f)[key]
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("empty or not a string")
+        break
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+        print(f"voice prompt: no '{key}' in {folder}/{code}.json ({type(e).__name__})", file=sys.stderr)
+else:
+    code, text = "en", default
+print(code)
+print(text)
+PY
+    ) || out=$(printf 'en\n%s' "$2")
+    VOICE_LANG=${out%%$'\n'*}
+    VOICE_TEXT=${out#*$'\n'}
+}
 if [ "${VR_BT_CTRL_CHECK:-auto}" != 0 ] && command -v bluetoothctl >/dev/null 2>&1; then
     BT_BONDED=$(timeout 5 bluetoothctl devices Paired 2>/dev/null | grep -c 'Motion controller')
     if [ "${BT_BONDED:-0}" -gt 0 ]; then
@@ -303,8 +329,9 @@ if [ "${VR_BT_CTRL_CHECK:-auto}" != 0 ] && command -v bluetoothctl >/dev/null 2>
             [ "$BT_STABLE" -ge 6 ] && break
             if [ "$BT_SPOKE" = 0 ] && [ "$_i" -ge 6 ] && command -v espeak-ng >/dev/null 2>&1; then
                 BT_SPOKE=1
+                voice_prompt voice_wake_controllers "Shake the controllers to wake them up"
                 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
-                    espeak-ng -v es "Agita los joys para despertarlos" >/dev/null 2>&1 &
+                    espeak-ng -v "$VOICE_LANG" "$VOICE_TEXT" >/dev/null 2>&1 &
             fi
             sleep 0.5
         done
@@ -529,8 +556,8 @@ if [ "$TRACKING" = "6dof" ]; then
     # 2.8% with SLAM off.
     #
     # 2, and it took measuring BOTH SIDES to get here -- the first pass measured only frame
-    # pacing, concluded "more threads are worse", and was wrong. The user pushed back
-    # ("venía andando bien... con multihilo"), and the pose CSVs settled it:
+    # pacing, concluded "more threads are worse", and was wrong. It had been running
+    # fine with more than one thread, which did not fit, and the pose CSVs settled it:
     #
     #   threads   pose rate   rotation p99   rotation max   late frames
     #   1          9.8 Hz      11.4-23.6 deg   159.8 deg      3.7 %
