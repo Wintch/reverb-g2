@@ -295,13 +295,29 @@ a host Bluetooth adapter (`docs/136`), head in 6DoF at 90 Hz. Settings: `WMR_CON
 |---|---|
 | Test scene | Smooth in gentle turns. In very fast motion, and with the hands behind the back, both hands jump to one point low on the left. A hand held still jitters by about 0.5 mm |
 | Test scene, plus holding the last seen position and smoothing it | Much better, less jitter |
-| Propagation VR, about 4 minutes, same settings | Right hand almost perfect. Left hand almost not seen. A slight forward pitch |
+| Propagation VR, about 4 minutes, same settings | Right hand almost perfect: picking up weapons and shooting worked, although it sometimes jumped by about 20 cm and recovered by itself. Left hand almost not seen. A slight forward pitch, and a very mild latency |
 
 - In the first session position was tracked in about 80 % of the samples while the hands were in use. Monado used 240 to
   355 % of a CPU core.
-- **The left hand is not explained.** In the game the log counts about 8600 accepted optical solves for the left hand and
-  9700 for the right, so "the cameras do not see it" is not enough. The left controller had fresh cells and the right
-  one used cells.
+- **The left hand is not explained.** The recording shows no swap with the right hand and no wrong place. In steady play
+  the left had no solve for more than 0.5 s during 7.6 % of the time (right: 1.5 %), with gaps of up to 3 s, and the
+  driver's gravity gate dropped 7.9 % of its solves (right: 0.2 %). It was also low, more than 40 degrees below the cameras in
+  81 % of its solves (right: 59 %). That makes it worse than the right hand, but not enough to say "almost not seen". The
+  driver's log only printed the right hand, so what the game received for the left one is not known.
+- **The forward pitch is not in the orientation fusion.** Against the optical solve it leans the other way for the right hand,
+  2 to 3 degrees nose up. The driver reports the same pose for grip and aim, and xrizer applies its Oculus Touch grip offset
+  (20.6 degrees) to it. That is a candidate, not a finding.
+- In steady play, the right hand's jumps of 10 cm and more came after gaps in the solves, not inside continuous tracking.
 - The jump to a common point is the placeholder used once the last optical sample is too old. The hold and the smoothing
-  are two new options, off by default and not published yet; the lag the smoothing adds was not measured.
-- Not known: whether this repeats in another room or light, and the cause of the pitch.
+  are two new options, off by default and not published yet.
+- **Hand lag, estimated offline.** The position the game gets is about 40 ms old and was not predicted. Replaying the
+  recorded solves of three sessions through the filter at that age, against the later solves (an estimate, not worn yet):
+
+  | Median error at hand speed | below 0.1 m/s | 0.1 to 0.5 | 0.5 to 1.5 | above 1.5 |
+  |---|---|---|---|---|
+  | Smoothing at 2 Hz, no prediction (as worn) | 3.0 mm | 9.3 mm | 32.0 mm | 50.9 mm |
+  | Smoothing at 2 Hz, prediction capped at 50 ms | 2.1 mm | 4.9 mm | 12.5 mm | 31.4 mm |
+
+  The prediction is adapted from patch 0117 of the fork `pingpongcat/reverb-g2`. That fork's own smoothing values (0.7 Hz, beta 3)
+  lag more on these recordings: 27.2 mm at 0.5 to 1.5 m/s with the same prediction.
+- Not known: whether this repeats in another room or light, the cause of the pitch, and what the prediction feels like when worn.
