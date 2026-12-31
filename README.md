@@ -10,6 +10,9 @@ driver](https://github.com/mbucchia/Oasis-Driver-for-Windows-Mixed-Reality). Goo
 going cheap on the used market, with no vendor behind them — which is the whole reason this
 repo exists.
 
+When this work began, in August 2026, Oasis had no Linux version (it was [announced on 2026-09-06](https://store.steampowered.com/news/app/3824490)).
+Today there are two ways on Linux: Oasis inside SteamVR, and this repo's, an open OpenXR stack (Monado, Basalt, xrizer) that runs games without SteamVR.
+
 **Release 1** (2026-12-30): what works, how it compares with Oasis on Linux, and what is next, in
 [`docs/155`](docs/155-release-1.md).
 

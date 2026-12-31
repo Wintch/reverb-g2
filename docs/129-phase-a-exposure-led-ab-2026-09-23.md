@@ -1,4 +1,4 @@
-# 129 — Phase A of the hare_ware handoff: exposure x LED intensity on a G2, run for real
+# 129 — Controller camera exposure and LED intensity on a G2, measured
 
 Date: 2026-09-23. Desk session, headset connected, both controllers powered on throughout,
 nobody wearing anything; controllers placed in front of the headset by hand. It compares controller

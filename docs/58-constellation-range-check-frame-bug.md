@@ -162,7 +162,7 @@ baseline underneath it. With one:
 
 Residual jumps, measured from the delivered poses: **79-100% horizontal, both hands**.
 
-> **CORRECTION (T224, same day):** this section originally read "p50 0.35 m". That figure is
+> **CORRECTION (same day):** this section originally read "p50 0.35 m". That figure is
 > **inflated and should not be used** — it came from player POSE samples **one second apart**,
 > so it measured the jump *plus* whatever the hand genuinely moved in that second. The wearer,
 > shown the fixed build, described the shifts as **10-20 cm**, which matches T181's directly
@@ -170,7 +170,7 @@ Residual jumps, measured from the delivered poses: **79-100% horizontal, both ha
 >
 > This makes the problem **harder**, not easier: a 15 cm displacement at ~0.45 m radius implies
 > a ghost yaw of **~19°**, not the ~45° that 0.35 m implied — i.e. squarely inside the 10-30°
-> band where 90% of *legitimate* samples live (T224 measured the distribution: 0-10° 8.2%,
+> band where 90% of *legitimate* samples live (measured distribution: 0-10° 8.2%,
 > 10-20° 62.0%, 20-30° 27.8%, >30° 2.4%). No single global threshold can separate two
 > populations that occupy the same band.
 >
@@ -186,7 +186,7 @@ The layer that should catch it is the yaw prior, and it is **provably inert**: `
 logged **zero** rejections across the whole session while 3900 solve-yaw corrections ran with
 errors up to 22.8°.
 
-> **ANSWERED (T224, patch 0086's first hardware run).** (Patches 0084/0085/0086 are in
+> **ANSWERED (patch 0086's first hardware run).** (Patches 0084/0085/0086 are in
 > `patches/monado/controllers-6dof/`, not in the applied series.) Two candidate explanations existed and
 > they had opposite consequences. The instrument settled it:
 >

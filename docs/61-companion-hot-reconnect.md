@@ -1,6 +1,6 @@
 # 61 — Surviving the USB2 storm: companion hot-reconnect
 
-**Status: RESOLVED. Built, measured, 13/13 forced re-enumerations recovered (2026-08-19, T227);
+**Status: RESOLVED. Built, measured, 13/13 forced re-enumerations recovered (2026-08-19);
 natural re-enumerations exercised too (patches
 `patches/monado/0090`/`0093`/`0094`).**
 

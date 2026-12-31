@@ -7,6 +7,10 @@ OpenXR / OpenVR researchers. **Status:** Release 1, state of 2026-12-30. One rig
 
 The HP Reverb G2 is a good headset with no vendor behind it. The aim is to use it on Linux, with code anyone can read and change.
 
+When this work began, in August 2026, Oasis, the driver that keeps these headsets working, was for Windows only. Its Linux version was
+[announced on 2026-09-06](https://store.steampowered.com/news/app/3824490) as a preview and became stable with 1.0.4 on 2026-10-09. Owners now have two
+ways to use a G2 on Linux: Oasis inside SteamVR, and this one, built on OpenXR with an open runtime, open tracking and an open OpenVR layer.
+
 - **Owners:** another way to use hardware that already exists.
 - **Players:** SteamVR (OpenVR) titles on Monado through xrizer, without SteamVR. OpenXR titles run on Monado directly.
 - **Researchers:** an open stack where a title can be swapped under a running runtime, frames counted and recordings replayed.
@@ -28,7 +32,7 @@ say so. Unless a row says otherwise, counts used a 4 ms pacer margin (default 2 
 | The Lab | good | see below | xrizer patches 0020-0025, hand tilt |
 | Star Wars: Droid Repair Bay | good | 5.7 % (13,694 refreshes, loading included) | nothing extra |
 | Blast the Past | playable; **the player starts with the wrong height and position**; its own recentre key (space) puts the player in the seat, but too low | 1.1 % (37,358 refreshes, loading included) | hand tilt 0 |
-| I Expect You To Die | playable (earlier build) | not measured | hand tilt |
+| I Expect You To Die | playable | not measured | hand tilt |
 | Aircar | reference title; the game draws no hands ([23](23-game-compatibility.md#current-stack)) | not measured | `WMR_STICK_DEADZONE=0.15` |
 
 The Lab, by parts:
@@ -127,7 +131,7 @@ A Windows arm is possible on the same hardware, with its different driver and se
   position. It is a seated game with its own recentre key, the space bar: pressed with the headset on, it moved the player from
   outside the cabin into the seat, facing forward, but the wearer found it too low. Open.
 - The headset's USB2 branch (sound, panel control) drops on the test unit: 10 times in 13 minutes on 2026-12-30. The sensors
-  recover after a drop (patch 0160); **the cameras do not, Monado must be restarted.**
+  recover after a drop (patch 0160, only in the `controllers-6dof` series); **the cameras do not, Monado must be restarted.**
 - 90 Hz is tested only on two RTX 3060 Ti cards. AMD and Intel are untested. A driver update removes the patches.
 - Propagation VR needs the Steam client and does not run in the game container.
 - The published 6DoF, Bluetooth and sound container scripts have not been run with the headset in that form.

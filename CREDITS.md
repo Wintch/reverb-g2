@@ -5,7 +5,7 @@ the code. **Status:** state of 2026-12-30; a missing or wrong entry gets fixed t
 [issue](https://github.com/Wintch/reverb-g2/issues).
 
 Scripts and docs here are under the MIT [LICENSE](LICENSE), except the Basalt configuration files and the Hyprland diff in
-`scripts/`, which follow those projects' licences ([`LICENSES/`](LICENSES/)). Each patch under `patches/` is under the licence of the project it
+`scripts/`, which follow those projects' licences ([`LICENSES/`](LICENSES/), which also holds the texts for Monado (BSL-1.0), xrizer (GPL-3.0) and hello_xr (Apache-2.0)). Each patch under `patches/` is under the licence of the project it
 patches; authors are in the patch headers. Third-party material inside patches and configs keeps its own terms. Being named
 here does not imply endorsement or any connection with this project. Upstream contributor lists:
 [`web/index.html`](web/index.html).

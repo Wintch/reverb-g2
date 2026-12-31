@@ -64,7 +64,7 @@ Ours as of 2026-12-30; Oasis as of 2026-10-03/04. No same-scene A/B was run.
 | Floor / recenter | our global recenter patch; eye height set with `XRT_RECENTER_HEAD_HEIGHT` and `monado-ctl -c` (patch 0156, worn in two games); without it the origin is where tracking started | SteamVR Room Setup (standing only, controller on the real floor) |
 | Headset audio | both speakers and the microphone verified on 2026-12-30; drops with the headset's USB2 branch | works through the same USB audio; speaker flips whenever the headset hub bounces |
 | Presence, thermal telemetry, dashboard | ours; used on the August to September launch, not re-checked in the containers | none; SteamVR kiosk settings only |
-| Fragile points | hub storms: the sensors recover (patch 0160), the cameras need a Monado restart | the same hub storms leave the driver with a stale HID handle (a session restart is the fix), SteamVR safe mode blocks drivers after a crash, `setcap` on the compositor launcher after each SteamVR update, desktop-game mode crashes Steam |
+| Fragile points | hub storms: the sensors recover (patch 0160, only in the `controllers-6dof` series), the cameras need a Monado restart | the same hub storms leave the driver with a stale HID handle (a session restart is the fix), SteamVR safe mode blocks drivers after a crash, `setcap` on the compositor launcher after each SteamVR update, desktop-game mode crashes Steam |
 | Upstream path | MRs open on Monado | none; issues to Ignition possible |
 
 Both approaches are limited by the same physical fault: the headset's USB hub bounced about 70 times (71 bounces) in the Oasis session (docs/139 F1), and the visor-end connector reseat is still outstanding.

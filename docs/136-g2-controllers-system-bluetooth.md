@@ -158,9 +158,8 @@ on 2026-10-03: joys off → aborts cleanly; joys shaken during the wait → full
   `/root`. Never reuse a capture file name.
 - `monado-cli probe` against a live `monado-service` segfaults (LIBUSB_ERROR_BUSY). `PROBER_LOG=trace`
   is the prober trace variable.
-- Controllers are now bonded to the host adapter, **not** the headset. Decision: they stay there.
-  Needs the controllers awake before Monado starts.
-  Windows (same machine) would need its own pairing.
+- A controller holds one pairing: once paired to the host adapter it no longer connects through the headset's radio, and another
+  operating system needs its own pairing. Wake both controllers before Monado starts.
 
 ## Open
 
