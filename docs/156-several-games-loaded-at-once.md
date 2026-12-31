@@ -112,7 +112,7 @@ threads. Its cause was not found. So load everything first and play afterwards.
 |---|---|---|
 | SUPERHOT VR | 2.7 GB | |
 | SUPERHOT VR + Propagation VR | 4.6 GB | changed back and forth |
-| SUPERHOT VR + Blast the Past | 4.3 GB | loaded together, not changed as a pair |
+| SUPERHOT VR + Blast the Past | 4.3 GB | loaded together in this memory test, not changed as a pair here; in the later round of six titles the change between them took 89 and 67 ms |
 | SUPERHOT VR + Blast the Past + Propagation VR | 6.1 GB | six changes, all alive |
 
 - About 1.7 GB per title here. Three fit on an 8 GB card, a fourth does not.
