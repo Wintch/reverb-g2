@@ -32,7 +32,7 @@ SteamVR titles on this rig (`docs/23`, `docs/06`).
 | 0021 | Proton's request for `IVRApplications_008`, made when a game starts another program, is answered by the factory; unknown names get a null pointer. The Lab closed when it started a minigame |
 | 0022 | Hand poses stay valid when a game with an action manifest skips `UpdateActionState` for a frame. It did **not** fix the ship going back to its origin in The Lab's Xortex |
 | 0023 | The interfaces the older programs of The Lab ask for: `IVRCompositor_013`, `IVRChaperoneSetup_005`, `IVRExtendedDisplay_001`, `IVRSettings_001`, `IVRResources_001`, `IVRTrackedCamera_003` (all but the compositor are minimal) |
-| 0024 | A `trigger` and a `tip` component on every controller model. SteamVR's Unity plugin attaches held objects to them by name with no null check; without `trigger` the ship of Xortex (The Lab) is never fully grabbed. Unit test only, not yet confirmed in the headset |
+| 0024 | A `trigger` and a `tip` component on every controller model. SteamVR's Unity plugin attaches held objects to them by name with no null check; without `trigger` the ship of Xortex (The Lab) is never fully grabbed and goes back to its origin. Confirmed in the headset |
 
 0014-0017 come from the 2026-10-12 code review (`docs/147`); they are built and unit-tested.
 
