@@ -46,5 +46,5 @@ start)
 		printf "{\"config\":[\"/prefix/home\"],\"external_drivers\":null,\"jsonid\":\"vrpathreg\",\"log\":[\"/prefix/log\"],\"runtime\":[\"/xrizer\"],\"version\":1}\n" >/prefix/openvrpaths.vrpath
 		exec /proton/proton waitforexitandrun "$1"' _ "/games/$exe" ;;
 stop) do_ docker stop reverb-game; do_ docker rm reverb-game ;;
-*) sed -n 2,13p "$0"; exit 2 ;;
+*) sed -n 2,15p "$0"; exit 2 ;;
 esac

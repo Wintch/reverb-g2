@@ -73,7 +73,7 @@ Both approaches are limited by the same physical fault: the headset's USB hub bo
 
 Revised 2026-12-30.
 
-- **Least setup, best tracking, or a title only recorded there:** Oasis on X11 (`scripts/jack-in-oasis-x11.sh up`), controllers on the host adapter. Run the prefix guard (lab-local, not in this repo), the runtime-JSON swap and the binding repair as `up` already does.
+- **Least setup, best tracking, or a title only recorded there:** Oasis on X11 (`scripts/jack-in-oasis-x11.sh up`), controllers on the host adapter. `up` also swaps the OpenXR runtime JSON and repairs the controller bindings. Keep Proton prefixes off NTFS libraries: new ones fail there with `Errno 22`.
 - **Open code, the titles of section 2, unattended operation, presence and telemetry, anything we must patch or upstream:** the Monado stack.
 - **A hybrid** (Oasis controllers with Monado display) stays a fallback and was not needed.
 

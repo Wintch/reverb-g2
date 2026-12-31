@@ -220,7 +220,8 @@ socket and cookie, **which is the same as controlling that session**; with `PULS
 microphone of that audio session. **What it cannot:** the network, the headset's and controllers' USB and hidraw
 devices, a Steam client or account, and other host files than the ones listed. It gets its input and poses from Monado.
 
-Proton's log is in `$PREFIX/<appid>/log`; Monado's is `game.log` in the newest run folder under `DATA`. The
+Proton writes a log only with `GAME_LOG=1`, in `$PREFIX/<appid>/log` (leave it off to play: it costs frames,
+[docs/27](../docs/27-verbose-logging-survey.md)); Monado's is `game.log` in the newest run folder under `DATA`. The
 `Delivered frame ... late` lines of `U_PACING_APP_LOG=debug` compare with the pacer's estimate; to count lost frames see
 [docs/32](../docs/32-measurement-toolkit.md#late-frames-are-not-lost-frames).
 

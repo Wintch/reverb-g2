@@ -1,9 +1,9 @@
 # 129 — Phase A of the hare_ware handoff: exposure x LED intensity on a G2, run for real
 
 Date: 2026-09-23. Desk session, headset connected, both controllers powered on throughout,
-nobody wearing anything; controllers placed in front of the headset by hand. Covers Phase A of
-the hare_ware A/B handoff (exposure x LED intensity). Phase B (building and running hare_ware's
-branch) was not run.
+nobody wearing anything; controllers placed in front of the headset by hand. It compares controller
+camera exposure and LED intensity on our tracker. hare_ware's branch was not built or run here; that is
+[135](135-hare-ware-new-constellation-branch-first-test.md).
 
 **Later worn measurements ([docs/03](03-controllers.md#tried-and-dropped)) change how to read this.** The LED level number
 is inverse (60 bright, 200 and more dim), so "intensity 200" below is a dim drive, not a strong one. The settings in use
@@ -44,8 +44,7 @@ carry over.** A short exposure is not inherently unworkable on a G2 controller c
 In this desk run, A1 (6000/100) works and has more simultaneous blobs than
 A4. Whether A4's shorter exposure buys anything real (lower motion blur in fast motion was the
 original hypothesis) was **not tested**: all four runs were at rest, desk-only, with no
-deliberate fast motion despite the plan asking for a 30 s fast-motion window per run. That
-comparison is still open.
+deliberate fast motion. That comparison is still open.
 
 ## Fresh evidence for the blob-ownership investigation
 
