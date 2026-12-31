@@ -241,7 +241,7 @@ Checked from a clean tree: all 83 apply and all 33 test programs pass (2026-12-3
 
 | Patch | What it does | Tested |
 |---|---|---|
-| 0161 | `IPC_NEW_APP_BEHIND=true`: an app that starts while another is in use stays hidden until `monado-ctl -p <id>`. `IPC_HIDDEN_APP_INTERVAL_MS=<ms>`: a hidden app draws one frame per interval. Both off by default | three titles loaded, changes in 33-44 ms, nobody wearing ([156](../../docs/156-several-games-loaded-at-once.md)) |
+| 0161 | `IPC_NEW_APP_BEHIND=true`: an app that starts while another is in use stays hidden until `monado-ctl -p <id>`. `IPC_HIDDEN_APP_INTERVAL_MS=<ms>`: a hidden app draws one frame per interval. Both off by default | two and three titles loaded, 9 changes in 33-44 ms, nobody wearing; then worn, six rounds ([156](../../docs/156-several-games-loaded-at-once.md)) |
 | 0162 | `IPC_PAUSE_HIDDEN_APP=true`: an app that was shown and is hidden gets one frame per minute, after half a second to let go of the desktop focus. Off by default | Propagation VR, hidden for 2 min 48 s and shown again, nobody wearing; then worn, 21 changes ([156](../../docs/156-several-games-loaded-at-once.md#a-title-that-cannot-be-frozen-0162)) |
 
 ## Known issues

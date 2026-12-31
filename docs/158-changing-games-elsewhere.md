@@ -46,7 +46,7 @@ survives being frozen, with or without its own pause.
 
 **After turning the machine off:** we know of no way to save a Windows game with its graphics state. CRIU says that programs using
 [hardware devices](https://criu.org/What_cannot_be_checkpointed) cannot be saved; the tools that save the card's state are for compute. Suspending the
-whole machine with the games frozen should keep them; it worked with a flat game on this kind of host (8 s to sleep, 12 s to wake) and has not been tried with VR.
+whole machine with the games frozen should keep them; it has not been tried with VR.
 
 ## Flat games in a headset: what was tried
 

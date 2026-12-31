@@ -6,7 +6,7 @@ were worn; leaving to the room with the menu button was tested with nobody weari
 gives was sent from a terminal, and nobody pressed the button.
 
 **What is published:** patch 0026 of [`patches/hello_xr-player`](../patches/hello_xr-player/README.md) (the room and the wear sensor), the Monado patches of
-[docs/156](156-several-games-loaded-at-once.md) and `monado-ctl`. **What is not:** the program that reads the buttons, the return to the room, the automatic
+[docs/156](156-several-games-loaded-at-once.md), which need a build with `CONTROLLERS_6DOF=1`, and `monado-ctl`. **What is not:** the program that reads the buttons, the return to the room, the automatic
 switch-off and the volume control. They are scripts of our own lab, described here as a design that worked, not as something this repository installs.
 
 ## The buttons
@@ -72,7 +72,8 @@ Do not wear the headset for a first test of a new sound setup.
 
 ## Does the view creep?
 
-A wearer noticed the view settling or moving slowly. With the headset off the head for 2 min 45 s after that round, not touched as far as we know, the
+A wearer noticed the view settling or moving slowly. With the headset off the head for 2 min 45 s after the "three frozen" round of
+[docs/156](156-several-games-loaded-at-once.md#the-worn-rounds-all-on-2026-12-31-one-wearer), not touched as far as we know, the
 reported position (means of 5 s) wandered within 4 to 7 cm on each axis, and ended 6 cm away in one horizontal direction. So part of it is
 the tracking itself, also at rest. How much is added in motion was not separated from the wearer's own movement.
 Next test: the same scene in bright and in dim light.

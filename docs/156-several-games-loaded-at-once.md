@@ -2,10 +2,11 @@
 
 Purpose: change from one VR game to another without waiting, and without the game in use losing frames. For: whoever runs
 several titles in a row on Monado, and whoever maintains patches 0161 and 0162. Status: works in the lab, on one machine and with
-one wearer. On 2026-12-31 rounds of three to six titles were played; three stay loaded at a time on an 8 GB card.
+one wearer. On 2026-12-31 rounds of two to six titles were played; three stay loaded at a time on an 8 GB card.
 
-**What is published:** the Monado patches and their options, with `monado-ctl`; that is enough to load several titles and change by hand, see
-[How to use it](#how-to-use-it). **What is not:** our own scripts, which open the next title, freeze the one that was left, choose which one to close and
+**What is published:** patches 0161 and 0162, in [`patches/monado/controllers-6dof/`](../patches/monado/README.md#0161-0162-several-apps-loaded). **The default
+build does not apply that series**: without `CONTROLLERS_6DOF=1` the variables below do nothing. With them and `monado-ctl` several titles can be
+loaded and changed by hand, see [How to use it](#how-to-use-it). **What is not:** our own scripts, which open the next title, freeze the one that was left, choose which one to close and
 read the button. Their rules are described here so that they can be written again.
 
 ## Result
@@ -17,7 +18,7 @@ Measured on 2026-12-30 (RTX 3060 Ti 8 GB at a 200 W limit, Ryzen 5 5600X, 24 GB 
 | Restart Monado and the title | 30-35 s | nothing |
 | Keep Monado, close the title, open the next | 7.7-15 s until it draws, mostly 8-12 | tracking, controllers, centre |
 | The same, with the next title's Wine prefix already up | 5.1 s (SUPERHOT VR), 8.8 s (Interkosmos), 7.2 s (Blast the Past); one run each | the same |
-| **Both titles loaded, patch 0161** | **33-44 ms** between the last refresh of one and the first of the other (9 changes) | the same, and each game where it was left |
+| **Two or three titles loaded, patch 0161** | **33-44 ms** between the last refresh of one and the first of the other (9 changes, nobody wearing the headset; worn, see the next table) | the same, and each game where it was left |
 
 ## The worn rounds (all on 2026-12-31, one wearer)
 
@@ -84,6 +85,8 @@ Patches [0161 and 0162](../patches/monado/README.md#0161-0162-several-apps-loade
 
 ## How to use it
 
+0. Build Monado with the series that has these patches: `CONTROLLERS_6DOF=1 scripts/bootstrap-lab.sh sources`, then `scripts/bootstrap-lab.sh build`.
+   It also changes how the controllers are tracked, see [`patches/monado/README.md`](../patches/monado/README.md).
 1. Start `monado-service` with the three variables, then the first title.
 2. Start the others, one after another. **Do it before playing**, see the next section.
 3. `monado-ctl` lists the apps (`id`, `act`, `disp`, `pid`); `monado-ctl -p <id>` shows that one.
@@ -156,8 +159,8 @@ With five titles, the others still start from their own save when their turn com
 
 **Then worn, the round "with Propagation VR"**, for 10 minutes: SUPERHOT VR, Propagation VR, SUPERHOT VR again, Interkosmos. Seventeen changes, 33 to 56 ms, median 44 ms; no title was
 closed for memory. The wearer found it fluid. The records also show a cost: Propagation VR cannot be frozen, and hidden behind the others
-it still uses the card. In three of the five returns from it to SUPERHOT VR the picture hardly moved for the first second (4 to 6 new frames of 91), and SUPERHOT VR
-repeated 11 to 20 % of its refreshes, against 2.8 % when the others were frozen. Video memory was nearly full too (7.7 of 8 GB), so which of the two matters is not known.
+it still uses the card. In three of the four returns from it to SUPERHOT VR the picture hardly moved for the first second (5 to 7 new frames of 91; the other one, 74), and
+SUPERHOT VR repeated 11 to 26 % of its refreshes per visit, against 2.8 % when the others were frozen. Video memory was nearly full too (7.7 of 8 GB), so which of the two matters is not known.
 Patch 0162 answers this.
 
 **Freeze at once.** The title that was left used to be frozen after 8 s. Hidden, it went on: in a recording of ours (not published), the enemies of SUPERHOT VR had taken
@@ -174,17 +177,21 @@ on the way, each from a failed test:
 - **Stopped for good, it closes.** Unreal ends a game after 120 s with "GameThread timed out waiting for RenderThread". It gets one frame per minute.
 - **If the title is closed while it waits**, Monado has to look at the socket itself, because the waiting thread is the one that would notice.
 
-| Nobody wearing the headset, SUPERHOT VR in front | One frame per second | Paused |
-|---|---|---|
-| Frames Propagation VR made while hidden | about one per second | 7 in 167 s, 4 of them in the first half second |
-| Repeated refreshes of SUPERHOT VR after coming back from it | 11 to 25 % (worn) | 3 to 6 % |
-| New frames in the first second of that return | 16 to 25 of 90 in three of five (worn) | 84 and 87 of 90 |
-| Still open after | the whole round | 2 min 48 s hidden, shown again in 56 ms |
+The same measure in each round that has Propagation VR: SUPERHOT VR when it comes back from Propagation VR. "New frames" are the different ones among the about 91 refreshes of the
+first second, counted from its first picture.
 
-**Then worn, the round "with `0162`"** (8.5 minutes, SUPERHOT VR, Propagation VR, SUPERHOT VR, Interkosmos, about five times round): 21 changes, 33 to 89 ms without a new
-picture, median 45 ms, and no title closed or loaded again. Hidden, Propagation VR made at most 5 frames per visit elsewhere. The five returns from it to
-SUPERHOT VR showed 65 to 89 new frames of 90 in the first second. SUPERHOT VR repeated 4 to 16 % of its refreshes, less than before but more than with
-nobody wearing it; why is not known.
+| Round | Propagation VR while hidden | Returns | New frames in the first second | Repeated refreshes in the visit |
+|---|---|---|---|---|
+| "with Propagation VR", worn | one frame per second | 4 | 74, 7, 5, 5 | 11 to 26 % |
+| a test, nobody wearing | paused: 7 frames in 167 s, 4 of them in the first half second | 1 | 78 | 3 % |
+| "with `0162`", worn | paused | 5 | 77, 89, 86, 74, 63 | 6 to 16 % |
+| "two titles", worn | paused | 5 | 86, 81, 87, 85, 87 | 4 to 8 % |
+
+In the test Propagation VR stayed hidden for 2 min 48 s and was shown again in 56 ms.
+
+**Then worn, the round "with `0162`"** (8.5 minutes, SUPERHOT VR, Propagation VR, SUPERHOT VR, Interkosmos, a little over five laps): 21 changes, 33 to 89 ms without a new
+picture, median 45 ms, and no title closed or loaded again. Hidden, Propagation VR made at most 5 frames per visit elsewhere. Over all its visits,
+also those after Interkosmos, SUPERHOT VR repeated 4 to 16 % of its refreshes: less than before, but more than with nobody wearing it. Why is not known.
 
 A frame per minute still moves the game a little: one step, however long the pause was. A title that can be frozen is better frozen.
 
