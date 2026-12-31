@@ -84,14 +84,13 @@ if not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
 GAME_ENV = {
     **os.environ,
     "XR_LOADER_DEBUG": "all",
-    "PROTON_LOG": "1",
-    "PROTON_LOG_DIR": str(LOG_DIR),
-    # Proton's own base set (+timestamp,+pid,+tid,+seh,+unwind,+debugstr,
-    # +loaddll,+mscoree) plus +env/+file per docs/27 -- setting this
-    # ourselves, since an explicit WINEDEBUG here would otherwise just get
-    # overridden by whichever value Proton auto-picks when PROTON_LOG=1 sees
-    # nothing already set.
-    "WINEDEBUG": "+timestamp,+pid,+tid,+seh,+unwind,+debugstr,+loaddll,+mscoree,+env,+file",
+    # Off unless GAME_LOG=1: with +seh/+unwind, a game that walks its own stack
+    # writes tens of MB/s (docs/27). Add them (and +env,+file) through
+    # GAME_WINEDEBUG only to debug a crash.
+    **({"PROTON_LOG": "1", "PROTON_LOG_DIR": str(LOG_DIR),
+        "WINEDEBUG": os.environ.get("GAME_WINEDEBUG",
+                                    "+timestamp,+pid,+tid,+debugstr,+loaddll")}
+       if os.environ.get("GAME_LOG") == "1" else {}),
     "DXVK_LOG_LEVEL": "info",
     "VKD3D_DEBUG": "warn",
     # 2026-08-29 (docs/80 "Night Cafe"): the three variables every VR title needs to reach

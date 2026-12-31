@@ -8,6 +8,8 @@
 #   RUNTIME  folder with libopenxr_monado.so           IPC      the same folder given to host.sh
 #   STEAMLIB a Steam install; only linux64/ and linux32/steamclient.so are shared, read-only (Proton stops without them). No account or login files
 #   PULSE    optional: a PulseAudio socket. With it the game can also reach the other sounds and the microphone of that session
+#   GAME_LOG=1 writes Proton's log to <prefix>/log; GAME_WINEDEBUG picks its channels (+seh,+unwind only to debug a crash:
+#            a game that walks its own stack then writes tens of MB/s, see docs/27)
 #   IMAGE    Steam's own runtime as an image (default reverb-game:4), see README.md     XUSER_DISPLAY as in host.sh, COOKIE the file its cookie step makes
 #   PULSE_SINK  optional: the output the game plays on
 # The game sees: the GPU, that one X server (which is the same as controlling that session), Monado's socket and its own prefix.
@@ -33,8 +35,9 @@ start)
 	   --mount type=bind,src=/tmp/.X11-unix,dst=/tmp/.X11-unix,readonly --mount "type=bind,src=$COOKIE,dst=/run/xauth,readonly"
 	   -e "DISPLAY=$D" -e XAUTHORITY=/run/xauth -e XDG_RUNTIME_DIR=/run/ipc -e HOME=/prefix/home -e XDG_STATE_HOME=/prefix/state
 	   -e XR_RUNTIME_JSON=/prefix/monado.json -e VR_OVERRIDE=/xrizer -e VR_PATHREG_OVERRIDE=/prefix/openvrpaths.vrpath -e IPC_IGNORE_VERSION=1
-	   -e STEAM_COMPAT_DATA_PATH=/prefix -e STEAM_COMPAT_CLIENT_INSTALL_PATH=/steam -e "STEAM_COMPAT_APP_ID=$id" -e "SteamAppId=$id" -e "SteamGameId=$id"
-	   -e PROTON_LOG=1 -e PROTON_LOG_DIR=/prefix/log)
+	   -e STEAM_COMPAT_DATA_PATH=/prefix -e STEAM_COMPAT_CLIENT_INSTALL_PATH=/steam -e "STEAM_COMPAT_APP_ID=$id" -e "SteamAppId=$id" -e "SteamGameId=$id")
+	[ "${GAME_LOG:-0}" != 1 ] || A+=(-e PROTON_LOG=1 -e PROTON_LOG_DIR=/prefix/log
+	   -e "WINEDEBUG=${GAME_WINEDEBUG:-+timestamp,+pid,+tid,+threadname,+debugstr,+loaddll}")
 	for b in 64 32; do A+=(--mount "type=bind,src=$STEAMLIB/linux$b/steamclient.so,dst=/steam/linux$b/steamclient.so,readonly"); done
 	[ -z "${PULSE:-}" ] || A+=(--mount "type=bind,src=$PULSE,dst=/run/pulse.sock" -e PULSE_SERVER=unix:/run/pulse.sock ${PULSE_SINK:+-e "PULSE_SINK=$PULSE_SINK"})
 	do_ "${A[@]}" -w "/games/$(dirname "$exe")" "$IMAGE" bash -c 'mkdir -p /prefix/{home/.steam,state,log}

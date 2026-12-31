@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 21:26:42 -0300
+Subject: [PATCH] rendermodels: give every controller a trigger and a tip
+ component
+
+SteamVR's Unity plugin makes an attach point for each named component and uses
+the result without a null check. The Lab attaches the ship of Xortex to
+"trigger": without it the grab stopped half way and the ship kept going back.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/rendermodels.rs | 75 +++++++++++++++++++++++++++++++++++++--------
+ 1 file changed, 63 insertions(+), 12 deletions(-)
+
+diff --git a/src/rendermodels.rs b/src/rendermodels.rs
+index 888ca2f..7da68eb 100644
+--- a/src/rendermodels.rs
++++ b/src/rendermodels.rs
+@@ -17,9 +17,14 @@ use openxr as xr;
+ // all render models will use this color
+ const RENDER_MODEL_COLOR: [u8; 4] = [32, 32, 32, 255];
+ 
+-// use a single static component for all rendermodels
++// the single component that carries the mesh of every rendermodel
+ static DEFAULT_COMPONENT: &CStr = c"xrizer_component";
+ 
++// Every component advertised. SteamVR's Unity plugin looks up "trigger" and "tip"
++// by name and dereferences the result, so they must exist. They have no mesh and
++// sit at the model origin.
++static COMPONENTS: [&CStr; 3] = [DEFAULT_COMPONENT, c"trigger", c"tip"];
++
+ struct RenderModelObjLz4 {
+     /// lz4-compressed obj data
+     bytes: &'static [u8],
+@@ -190,7 +195,7 @@ impl vr::IVRRenderModels006_Interface for RenderModels {
+         let render_model_name = unsafe { CStr::from_ptr(render_model_name) };
+         let component_name = unsafe { CStr::from_ptr(component_name) };
+ 
+-        component_name == DEFAULT_COMPONENT && get_render_model_data(render_model_name).is_some()
++        COMPONENTS.contains(&component_name) && get_render_model_data(render_model_name).is_some()
+     }
+     fn GetComponentState(
+         &self,
+@@ -210,7 +215,8 @@ impl vr::IVRRenderModels006_Interface for RenderModels {
+         let render_model_name = unsafe { CStr::from_ptr(render_model_name) };
+         let component_name = unsafe { CStr::from_ptr(component_name) };
+ 
+-        if component_name != DEFAULT_COMPONENT || get_render_model_data(render_model_name).is_none()
++        if !COMPONENTS.contains(&component_name)
++            || get_render_model_data(render_model_name).is_none()
+         {
+             // unsupported model or component
+             return false;
+@@ -292,12 +298,12 @@ impl vr::IVRRenderModels006_Interface for RenderModels {
+             return 0;
+         }
+ 
+-        // even for unknown render models, always act as if there's a valid component
++        // even for unknown render models, always act as if there are valid components
+         // needed for titles like Derail Valley to function
+-        if component_index > 0 {
++        let Some(name) = COMPONENTS.get(component_index as usize) else {
+             return 0;
+-        }
+-        cstr_write_out(DEFAULT_COMPONENT, component_name, component_name_len)
++        };
++        cstr_write_out(name, component_name, component_name_len)
+     }
+     fn GetComponentCount(&self, render_model_name: *const std::ffi::c_char) -> u32 {
+         if render_model_name.is_null() {
+@@ -307,7 +313,7 @@ impl vr::IVRRenderModels006_Interface for RenderModels {
+         if render_model_name.count_bytes() == 0 {
+             0
+         } else {
+-            1 // DEFAULT_COMPONENT
++            COMPONENTS.len() as _
+         }
+     }
+     fn GetRenderModelCount(&self) -> u32 {
+@@ -773,8 +779,11 @@ mod tests {
+         // return 0 for empty cstr
+         assert_eq!(rm.GetComponentCount(empty_cstr.as_ptr()), 0);
+ 
+-        // return 1 component for non-null render_model_name (Derail Valley fix)
+-        assert_eq!(rm.GetComponentCount(some_model.as_ptr()), 1);
++        // components for any non-empty render_model_name (Derail Valley fix)
++        assert_eq!(
++            rm.GetComponentCount(some_model.as_ptr()),
++            COMPONENTS.len() as u32
++        );
+     }
+ 
+     #[test]
+@@ -801,14 +810,56 @@ mod tests {
+         let out = unsafe { CStr::from_ptr(buf.as_ptr()) };
+         assert_eq!(out, DEFAULT_COMPONENT);
+ 
+-        // component_index > 0 returns 0
++        // out of range component_index returns 0
+         let mut buf2 = [0 as std::ffi::c_char; 32];
+         assert_eq!(
+-            rm.GetComponentName(ptr::null(), 1, buf2.as_mut_ptr(), buf2.len() as u32),
++            rm.GetComponentName(
++                some_model.as_ptr(),
++                COMPONENTS.len() as u32,
++                buf2.as_mut_ptr(),
++                buf2.len() as u32
++            ),
+             0
+         );
+     }
+ 
++    // SteamVR's Unity plugin creates one attach point per enumerated component and
++    // looks "trigger" and "tip" up by name without a null check.
++    #[test]
++    fn named_controller_components() {
++        let rm = RenderModels::default();
++        let model = c"oculus_quest2_controller_right";
++
++        let mut names = Vec::new();
++        for i in 0..rm.GetComponentCount(model.as_ptr()) {
++            let mut buf = [0 as std::ffi::c_char; 64];
++            assert!(rm.GetComponentName(model.as_ptr(), i, buf.as_mut_ptr(), 64) > 0);
++            names.push(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_owned());
++        }
++        assert_eq!(names[0].as_c_str(), DEFAULT_COMPONENT);
++
++        for name in [c"trigger", c"tip"] {
++            assert!(
++                names.iter().any(|n| n.as_c_str() == name),
++                "{name:?} missing"
++            );
++            assert!(rm.RenderModelHasComponent(model.as_ptr(), name.as_ptr()));
++            let mut state = unsafe { std::mem::zeroed::<vr::RenderModel_ComponentState_t>() };
++            assert!(rm.GetComponentState(
++                model.as_ptr(),
++                name.as_ptr(),
++                ptr::null(),
++                ptr::null(),
++                &mut state
++            ));
++            // no mesh of their own, so the controller is not drawn once per component
++            assert_eq!(
++                rm.GetComponentRenderModelName(model.as_ptr(), name.as_ptr(), ptr::null_mut(), 0),
++                0
++            );
++        }
++    }
++
+     #[test]
+     fn render_model_has_component_contract() {
+         let rm = RenderModels::default();
+-- 
+2.47.3
+

@@ -107,7 +107,8 @@ Options marked (6DoF series) need `patches/monado/controllers-6dof/` and are not
 | `XRT_COMPOSITOR_LOG` | n/a | warn | Log verbosity | Yes, `=debug`; **load-bearing for direct mode** per jack-in-wayland.sh, not just verbosity |
 | `U_PACING_APP_USE_MIN_FRAME_PERIOD` | u_pacing_app.c | false | The **45/30 fps-ceiling fix**: forces the min frame period the app pacer will honor | Yes, launcher default true; the single most important pacing fix |
 | `U_PACING_APP_PIPELINED` | u_pacing_app.c | false | Pipeline app frame submission | Yes |
-| `U_PACING_APP_MIN_TIME_MS` / `_MIN_MARGIN_MS` | n/a | 1.0 / 2.0 | Pacer safety margins | No |
+| `U_PACING_APP_MIN_TIME_MS` | u_pacing_app.c | 1.0 | Pacer safety margin | No |
+| `U_PACING_APP_MIN_MARGIN_MS` | u_pacing_app.c | 2.0 | How early an app frame must be ready. At 2.0 frames landed right on the compositor's pick and were repeated or skipped; see `docs/32` | Measured; **4 recommended at 90 Hz**, up to 2 ms more latency |
 | `U_PACING_APP_IMMEDIATE_WAIT_FRAME_RETURN` (+ `_BELOW_REFRESH`) | n/a | false | Return `xrWaitFrame` immediately instead of pacing | No |
 | `U_PACING_APP_ALIGN_PREDICTED_DISPLAY_TIME_TO_APP_PERIOD` | n/a | false | Align predicted display time to the app's own period | No |
 | `U_PACING_APP_LOG` / `U_PACING_COMPOSITOR_LOG` | n/a | warn | Pacer log level | Yes, `=info`/`=debug` in tracing mode; **required** for "Delivered frame" lines to exist at all (otherwise fps reads 0 while rendering) |

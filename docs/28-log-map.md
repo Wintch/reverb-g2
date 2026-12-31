@@ -129,7 +129,7 @@ for, and most of it is per-title.
 
 | Source | Where it lands | How to enable | Notes |
 |---|---|---|---|
-| Proton / Wine | `~/vr/logs/steam-<appid>.log` | `PROTON_LOG=1`, `PROTON_LOG_DIR` | Already exported by `vr-launcher.py` before `steam` starts |
+| Proton / Wine | `~/vr/logs/steam-<appid>.log` | `PROTON_LOG=1`, `PROTON_LOG_DIR` | `GAME_LOG=1` before `vr-launcher.py` or `game.sh`; off by default because of its cost (`docs/27`) |
 | DXVK (D3D9-11) | alongside the Proton log | `DXVK_LOG_LEVEL=info` | Already on |
 | VKD3D (D3D12) | alongside the Proton log | `VKD3D_DEBUG=warn` | Already on |
 | OpenXR loader | the app's own stderr | `XR_LOADER_DEBUG=all` | Already on. Read by `libopenxr_loader.so` for *any* client, the 360 player included |

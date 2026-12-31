@@ -195,6 +195,21 @@ scripts/parse-metrics.py /path/to/metrics.bin [start_byte_offset]    # "repeats"
 
 The file grows for the whole run; to score one window, note its size before the window and pass it as the offset.
 
+**Repeats with a game that is fast enough** come from timing, not load. SUPERHOT at 90 Hz and 100 % scale, GPU at 40 %, headset
+still, about 17 s per setting (1,360 to 1,600 refreshes), 2026-12-30:
+
+| Setting | Repeated refreshes |
+|---|---|
+| defaults (margin 2 ms), first and last run | 14.7 %, 12.4 % |
+| `U_PACING_APP_MIN_MARGIN_MS=0.5` | 14.3 % |
+| `U_PACING_APP_PIPELINED=true` | 4.6 % |
+| **`U_PACING_APP_MIN_MARGIN_MS=4`** | **0.4 %** |
+| pipelined, margin 4 | 0.1 % |
+| pipelined, margin 6 | 0.6 % |
+
+With the default, 37 to 39 % of the frames landed within 0.5 ms of the compositor's pick, so jitter decided which refresh got
+them. Margin 4 alone is preferred: pipelining adds latency for a gain this test cannot tell from noise.
+
 ## SLAM pose CSVs — the offline set
 
 `scripts/slam-analysis/` holds nine one-question tools that read the per-session pose CSVs any

@@ -85,6 +85,12 @@ opposed to the custom `hello_xr` player, which already has `HELLO_XR_POSE_STATS=
 the realistic options are Monado-side only -- `XRT_LOG=debug` (project-wide) or a
 targeted per-driver var -- not anything from the Steam/Proton/engine side.
 
+## Never leave `PROTON_LOG=1` on by default
+
+`+seh,+unwind` print one line per unwound stack frame. Robot Repair (The Lab) walks its own stack all the time: the log
+grew by about 50 MB/s (500,000 lines/s, 7 GB in one round) while the game ran at 24 fps. `container-test/game.sh` and
+`scripts/vr-launcher.py` now log only with `GAME_LOG=1`; `GAME_WINEDEBUG` adds channels to debug a crash.
+
 ## One mechanical rule that applies to every var above
 
 Per `docs/23`'s already-proven trap: anything that needs to reach the actual game
