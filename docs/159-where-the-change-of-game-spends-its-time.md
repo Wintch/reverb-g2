@@ -24,6 +24,19 @@ less one normal refresh: 34 ms in these 19 changes. Over 73 changes of four roun
 5 in 4 and 6 in 3. A frozen game and a hidden one hardly differ (35 and 33 ms; nearly all
 the hidden ones are Propagation VR).
 
+### The frame gap: 45 ms
+
+**Frame gap** is the time from the last frame of the old game to the first frame of the new one, on the headset's screen. It is what the wearer can notice. The same 19 changes, 33 to 67 ms:
+
+| Part of the gap | Time |
+|---|---|
+| The old game's last frame, one normal refresh | 11 ms |
+| The new game wakes up (its first, empty picture is lost here) | 14 ms |
+| It prepares its first frame | 5 ms |
+| The card finishes it | 10 ms |
+| It waits for the next refresh | 5 ms |
+| **Total** | **45 ms**, 34 of them black |
+
 ## Why it is black
 
 - Monado stops showing the old game at the first refresh after the order. The new one has nothing to show yet, because the pictures of a hidden game are thrown away. Until
