@@ -24,7 +24,7 @@ here is worse than no entry, so update in place rather than leaving it to rot.
 - **xrizer** -- `github.com/Supreeeme/xrizer` -- an OpenVR-compat shim that runs SteamVR
   titles against an OpenXR runtime (i.e. against Monado) without `vrmonitor`. Our patches
   (`patches/xrizer/`) are written against its `main`; the
-  `github.com/The-personified-devil/xrizer` fork (still linked from `README.md`) is a
+  `github.com/The-personified-devil/xrizer` fork is a
   separate line. Verify which one you are on before cloning fresh.
 - **OpenXR-SDK-Source** -- `github.com/KhronosGroup/OpenXR-SDK-Source` -- upstream source
   for `hello_xr`, the reference OpenXR client this project extended into its own

@@ -224,10 +224,12 @@ experiments/vblank/ an example NVKMS EDID-override config
 forum-attachments/  the headset's EDID (serial zeroed) and decode, as posted to NVIDIA
 windows-kit/        Windows-side bring-up and capture tools
 tools/              ovrplugin-stub: a do-nothing OVRPlugin for native Unity VR games
+CREDITS.md          projects, people and material this rests on
 web/                the credits and licenses page
 ```
 
-Scripts and docs are under the MIT [LICENSE](LICENSE). Each patch under `patches/` is under the licence of the project it
+Scripts and docs are under the MIT [LICENSE](LICENSE), except the Basalt configurations and the Hyprland diff in `scripts/`,
+which follow those projects' licences ([`LICENSES/`](LICENSES/)). Each patch under `patches/` is under the licence of the project it
 patches, and some are by other authors (named in the patch header).
 
 ## The manual
@@ -302,7 +304,14 @@ More chapters (power, presence, Oasis, Basalt upstream sync, MR test reports) ar
 ## Reference hardware
 
 Debian 13 (trixie) · kernel 6.12 · RTX 3060 Ti (GA104) · HP Reverb G2 (rev B) ·
-Ryzen 5 5600X · NVIDIA 595.71.05 open kernel modules
+Ryzen 5 5600X · NVIDIA 595.71.05 and 595.112.13 open kernel modules (Release 1 measured on 595.112.13)
+
+## Credits
+
+This rests on [Monado](https://gitlab.freedesktop.org/monado/monado), [Basalt](https://gitlab.freedesktop.org/mateosss/basalt),
+[xrizer](https://github.com/Supreeeme/xrizer), [Project-VR](https://github.com/AshishKumar4/Project-VR),
+[OpenXR-SDK-Source](https://github.com/KhronosGroup/OpenXR-SDK-Source), NVIDIA's open kernel modules and the work of the people
+named in [CREDITS.md](CREDITS.md).
 
 ## Contributing
 

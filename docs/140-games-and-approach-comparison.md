@@ -35,11 +35,11 @@ and Blast the Past (start position wrong) were judged playable; Aircar stays the
 **August to September 2026** (history; the lists below describe that stack):
 
 - **Confirmed working** (3DoF controllers or headset 6DoF, some with Xbox pad): International Space Station Tour VR, Aliens Attack VR (second attempt), Cosmic Flow, VRSailing, SUPERHOT VR, VRChat, Propagation VR, Aircar (the reference title of the rig), Google Earth VR, Tank Mechanic Simulator VR, Interkosmos, Emergence, Blast the Past, Audio Factory, VersaillesVR.
-- **Image and gameplay reached, with tracking problems or still open:** Dead Herring VR, SafeZoneVR (head drift), Hellblade VR Edition, Wolfenstein: Cyberpilot (promising, tuned later with a seated-6DoF profile), Sniper Elite VR (about 45 fps), Vertical Shift.
+- **Image and gameplay reached, with tracking problems or still open:** Dead Herring VR, SafeZoneVR (head drift), Hellblade VR Edition, Wolfenstein: Cyberpilot (promising, tuned later with a seated-6DoF profile), Sniper Elite VR (about 45 fps), Vertical Shift, IL DIVINO, Welcome to Chornobayivka VR.
 - **Runs in 2D, never enters VR:** Dagon, Back to Dinosaur Island, Amoreon NightClub, BlazeRush, and Blade Runner 9732 (non-Steam).
 - **Blocked by a named gap in our stack:** fpsVR, Microsoft Maquette, Back to Dinosaur Island 2; DOOM VFR needed OpenComposite (upstream bug).
-- **Broken in reproducible xrizer/Monado ways:** Poly Runner VR, Water Bears VR, War Robots VR, IL DIVINO, Meditation VR.
-- **Failed for engine/Proton reasons unrelated to the runtime:** NVIDIA VR Funhouse, InCell VR, InMind VR, Surgeon Simulator VR, World of Guns VR, Overkill VR, Welcome to Chornobayivka VR, Dark Room VR.
+- **Broken in reproducible xrizer/Monado ways:** Poly Runner VR, Water Bears VR, War Robots VR, Surgeon Simulator VR, Meditation VR.
+- **Failed for engine/Proton reasons unrelated to the runtime:** NVIDIA VR Funhouse, InCell VR, InMind VR, World of Guns VR, Overkill VR, Dark Room VR.
 - **The 2026-08-20/21 sweep with full 6DoF head SLAM plus controller constellation:** of 20 titles re-tested, 17-18 came back broken the same way (30-40 fps, play space misplaced by metres); the cause was the tracking pipeline (CPU-starved SLAM, constellation ambiguity), not the games.
 
 **Titles tested on both stacks:** Propagation VR (works on both), The Lab and I Expect You To Die (playable on ours on 2026-12-30; under Oasis The Lab works and the I Expect You To Die controllers were dead, its repair unverified), SUPERHOT VR (works on both; Monado had a dead left menu button until a patch, Oasis needed the OpenXR runtime JSON), DOOM VFR (blocked on Monado by OpenComposite, dies in its own Vulkan acquire under Oasis), Blade Runner 9732 (2D only on Monado, registers with SteamVR under Oasis but the Steam client crashes), Batman Arkham VR is **not** in this list: it needed manual mapping under Oasis and docs/23 records no test of it on ours.

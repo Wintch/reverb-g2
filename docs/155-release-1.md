@@ -11,14 +11,14 @@ The HP Reverb G2 is a good headset with no vendor behind it. The aim is to use i
 - **Players:** SteamVR (OpenVR) titles on Monado through xrizer, without SteamVR. OpenXR titles run on Monado directly.
 - **Researchers:** an open stack where a title can be swapped under a running runtime, frames counted and recordings replayed.
 
-Open here: Monado, Basalt and xrizer, with our changes published as [patches](../patches/), not merged upstream. Not open:
+Open here: Monado, Basalt and xrizer, with our changes published as [patches](../patches/); a few Monado ones are merged upstream, most are not. Not open:
 NVIDIA's user-space driver (we patch its open kernel modules), the Steam client (Propagation VR needs it), and the games.
 
 ## 2. What works in Release 1
 
 Measured on 2026-12-30: RTX 3060 Ti at a 200 W limit, 90 Hz, 2160x2160 per eye at 100 % scale, both hands in 6DoF, no
 SteamVR, X11, NVIDIA 595.112.13 with patch 0004. The State column is the wearer's judgement; counts taken with nobody wearing
-say so. All counts except the two default ones of SUPERHOT VR used a 4 ms pacer margin (default 2 ms,
+say so. Unless a row says otherwise, counts used a 4 ms pacer margin (default 2 ms,
 [32](32-measurement-toolkit.md#late-frames-are-not-lost-frames)). **No title has been played for 30 minutes in a row yet, so none is called stable.** "Repeated" is the share of display refreshes that showed the previous app frame again.
 
 | Title | State | Repeated refreshes (conditions) | What is needed |
@@ -27,7 +27,7 @@ say so. All counts except the two default ones of SUPERHOT VR used a 4 ms pacer 
 | Propagation VR | good (textures 3 of 3, anti-aliasing 1, post-process 0) | 0.7 % (25 s of gameplay), 2.0 % (whole session with menus and loading) | a running Steam client, hand tilt |
 | The Lab | good | see below | xrizer patches 0020-0025, hand tilt |
 | Star Wars: Droid Repair Bay | good | 5.7 % (13,694 refreshes, loading included) | nothing extra |
-| Blast the Past | playable; **the player starts with the wrong height and position**; it is a seated game with its own recentre key, not tried yet | 1.1 % (37,358 refreshes, loading included) | hand tilt 0 |
+| Blast the Past | playable; **the player starts with the wrong height and position**; its own recentre key (space) puts the player in the seat, but too low | 1.1 % (37,358 refreshes, loading included) | hand tilt 0 |
 | I Expect You To Die | playable (earlier build) | not measured | hand tilt |
 | Aircar | reference title; the game draws no hands ([23](23-game-compatibility.md#current-stack)) | not measured | `WMR_STICK_DEADZONE=0.15` |
 
@@ -105,8 +105,8 @@ recording on, took about 30-35 s (script timestamps, not a benchmark).
 - **Idle:** the panel at 90 Hz with no title draws about 60 W of GPU (measured earlier, [83](83-calibration-knobs.md)). Stop Monado when not playing.
 
 **Not measured:** CPU use of the current stack in a title, CPU package or wall power for the titles above, and **any comparison of
-power, CPU or frames with Oasis or Windows.** Oasis frame figures exist (1.6-3.5 % dropped in Half-Life: Alyx, 1.8 % in The Lab)
-but (0 reprojected) come from SteamVR's counter; do not set them against "repeated refreshes".
+power, CPU or frames with Oasis or Windows.** Oasis frame figures exist (1.6-3.5 % dropped in Half-Life: Alyx, 1.8 % in The Lab, 0 reprojected),
+but they come from SteamVR's counter; do not set them against "repeated refreshes".
 
 **Comparison protocol (not run yet):**
 
@@ -123,8 +123,9 @@ A Windows arm is possible on the same hardware, with its different driver and se
 
 - Hands reach about 65 cm; fast movement loses them, near hands can be rejected ([03](03-controllers.md#reach)).
 - Head tracking can diverge, more in dim rooms; the start position is the headset's position when tracking began
-  ([23](23-game-compatibility.md#start-height-and-position)). Blast the Past ignores our recentring: it expects a
-  seated player and recentres with the space bar (its start board says so; not tried yet).
+  ([23](23-game-compatibility.md#start-height-and-position)). Blast the Past starts the player at the wrong height and
+  position. It is a seated game with its own recentre key, the space bar: pressed with the headset on, it moved the player from
+  outside the cabin into the seat, facing forward, but the wearer found it too low. Open.
 - The headset's USB2 branch (sound, panel control) drops on the test unit: 10 times in 13 minutes on 2026-12-30. The sensors
   recover after a drop (patch 0160); **the cameras do not, Monado must be restarted.**
 - 90 Hz is tested only on two RTX 3060 Ti cards. AMD and Intel are untested. A driver update removes the patches.
@@ -135,9 +136,13 @@ A Windows arm is possible on the same hardware, with its different driver and se
 
 Later releases come as **packs of games**: titles are added when they have been played and written down.
 
-**Who dares to try co-op?** Propagation VR has a 2-player co-op as a paid DLC
+**Co-op: untested yet.** Who dares to try it? Propagation VR has a 2-player co-op as a paid DLC
 ([app 1487770](https://store.steampowered.com/app/1487770/)). **It has not been tried here**, neither between two of these setups
 nor against Windows or Oasis. Our guess is that it can work, because the networking belongs to the game and not to the VR
 runtime, so the partner's headset and system should not matter. That is reasoning, not a result: the network path under
 Proton and the game's voice chat are untested. If you want to try it, on Linux or Windows,
 with any headset, [open an issue](https://github.com/Wintch/reverb-g2/issues).
+
+## 8. Credits
+
+Projects, people and reference material, with licences: [CREDITS.md](../CREDITS.md).

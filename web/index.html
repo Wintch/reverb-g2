@@ -152,11 +152,11 @@
      — blob detection, correspondence search, pose solving.</p>
   <div class="used">
     <strong>What we used:</strong> all of it. Our 6DoF-controller work is wiring this
-    existing tracker to the G2's cameras and LED model; we are writing the plumbing, not
-    the tracker.
+    existing tracker to the G2's cameras and LED model; our patches also modify the
+    tracker itself.
   </div>
-  <p class="people"><b>Written by:</b> Beyley Cardellio, with a contribution from
-     Christoph Haag. The idea of applying it to WMR specifically comes from Jan Schmidt's
+  <p class="people"><b>Written by:</b> Beyley Cardellio, Jan Schmidt and Philipp Zabel (file
+     headers), with a contribution from Christoph Haag. The idea of applying it to WMR specifically comes from Jan Schmidt's
      <code>dev-constellation-controller-tracking</code> work.</p>
 </div>
 
@@ -194,7 +194,7 @@
   <p>OpenVR reimplemented on top of OpenXR, in Rust.</p>
   <div class="used">
     <strong>What we used:</strong> this is what lets real OpenVR games run against Monado
-    without SteamVR. Every game session this project has ever had went through it.
+    without SteamVR. The OpenVR titles we run on Monado go through it.
   </div>
   <p class="people"><b>Most changes:</b> Shawn Wallace, Sapphire, knah, Mats Huesmann,
      galister, Orion Moonclaw.</p>
@@ -216,11 +216,12 @@
 </div>
 
 <div class="card">
-  <h3>The Project-VR patches for 595-open</h3>
+  <h3><a href="https://github.com/AshishKumar4/Project-VR">The Project-VR patches for 595-open</a></h3>
   <p class="meta"><span>Ashish Kumar Singh</span></p>
   <p>Three patches this project builds directly on top of: DisplayID/DSC/VSDB
      spec-correctness fixes, <strong>enabling Wayland DRM-lease of VR HMDs</strong>, and
-     forcing the maximum DP link config for the G2.</p>
+     forcing the maximum DP link config for the G2 (this third one turned out to have no
+     effect here and stays only to keep the series complete).</p>
   <div class="used">
     <strong>Why it matters here:</strong> the DRM-lease patch is load-bearing. Without it
     there is no Wayland lease path at all — no <code>wp_drm_lease_device_v1</code>, no
@@ -228,6 +229,17 @@
     automates would not exist. Our own contribution to the display path is one further
     patch on top of these.
   </div>
+</div>
+
+<h2>Also used</h2>
+
+<div class="card">
+  <p><a href="https://github.com/pingpongcat/reverb-g2">pingpongcat / Marcin Zając</a> (controller patches 0122-0124),
+     <a href="https://github.com/mbucchia/Oasis-Driver-for-Windows-Mixed-Reality">Oasis</a> by Matthieu Bucchianeri and
+     <a href="https://github.com/BnuuySolutions/Ignition">Ignition</a> by Bnuuy Solutions (comparison runtime),
+     <a href="https://github.com/ValveSoftware/Proton">Proton</a> with Wine (the games run through it).
+     The full list, with licences, is in
+     <a href="https://github.com/Wintch/reverb-g2/blob/main/CREDITS.md">CREDITS.md</a>.</p>
 </div>
 
 <h2>And the ones without a repository line</h2>
