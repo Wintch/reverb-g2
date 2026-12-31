@@ -130,8 +130,10 @@ A Windows arm is possible on the same hardware, with its different driver and se
   ([23](23-game-compatibility.md#start-height-and-position)). Blast the Past starts the player at the wrong height and
   position. It is a seated game with its own recentre key, the space bar: pressed with the headset on, it moved the player from
   outside the cabin into the seat, facing forward, but the wearer found it too low. Open.
-- The headset's USB2 branch (sound, panel control) drops on the test unit: 10 times in 13 minutes on 2026-12-30. The sensors
-  recover after a drop (patch 0160, only in the `controllers-6dof` series); **the cameras do not, Monado must be restarted.**
+- Two USB faults on the test unit ([06](06-known-issues.md)). **The USB2 branch** (sound, panel control) drops often, 10 times in 13
+  minutes on 2026-12-30: sound cuts for a few seconds and it comes back alone; sensors and cameras are on the USB3 link and go on.
+  **The whole headset** can also drop off USB, which is rarer: the sensors come back (patch 0160, only in the `controllers-6dof`
+  series), **the cameras do not, and Monado must be restarted.**
 - 90 Hz is tested only on two RTX 3060 Ti cards. AMD and Intel are untested. A driver update removes the patches.
 - Propagation VR needs the Steam client and does not run in the game container.
 - The published 6DoF, Bluetooth and sound container scripts have not been run with the headset in that form.

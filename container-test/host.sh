@@ -84,7 +84,7 @@ create)
 	case "$step" in display|ab|game)
 		if [ "$how" = x11 ]; then [ -f $COOKIE ] && [ -s $COOKIE ] || no "no cookie file $COOKIE: run cookie first"
 			A+=(--mount type=bind,src=/tmp/.X11-unix,dst=/tmp/.X11-unix,readonly --mount "type=bind,src=$COOKIE,dst=/tmp/xauth,readonly" -e "DISPLAY=$D" -e XAUTHORITY=/tmp/xauth)
-		else [ -n "${VK_DISPLAY:-}" ] || no "direct needs VK_DISPLAY: the first output may be the HDMI one (99 prints the list)"
+		else [ -n "${VK_DISPLAY:-}" ] || no "direct needs VK_DISPLAY: the first output may be the HDMI one (run it once with VK_DISPLAY=99, a number that does not exist, and Monado logs the list of outputs)"
 			A+=(--group-add "$(getent group video | cut -d: -f3)" -e "VK_DISPLAY=${VK_DISPLAY:-}"); fi ;; esac
 	[ "$RUN" != 1 ] || [ $bad = 0 ] || { echo "not created" >&2; exit 1; }
 	do_ "${A[@]}" "$IMAGE" "$step" ${secs:+"$secs"} ;;

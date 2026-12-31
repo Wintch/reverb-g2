@@ -107,8 +107,9 @@ no rejection, no dropped bundles, no stall above 60 ms except one 3.0 s `open()`
   rare. The rev2A cable question stands on its own.
 * **Audio.** Not handled by the driver. See [`docs/06`](06-known-issues.md#headset-sound-cuts-out),
   "Headset sound cuts out".
-* **The USB3 branch.** Hololens sensors — IMU, cameras, controller tunnel — have never dropped
-  in any capture on either OS. Nothing that matters for tracking passes through the companion,
+* **The USB3 branch.** Hololens sensors — IMU, cameras, controller tunnel — had never dropped
+  in any capture on either OS when this was written; a drop of the whole headset was seen later
+  ([06](06-known-issues.md#the-headset-drops-off-usb-while-running)). Nothing that matters for tracking passes through the companion,
   and the reconnect is deliberately scoped so it can never touch that path.
 * **Presence re-sync.** This unit answers `-1` to a feature-report read of the IPD/proximity id, so after a
   reconnect presence is wrong until the wearer next moves the headset. The debounce fails toward "worn".
