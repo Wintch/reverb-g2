@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 04:53:56 -0300
+Subject: [PATCH] t/constellation: Run the deep search backoff on the sample
+ clock when deterministic
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../tracking/constellation/t_constellation_tracker.cpp | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/xrt/tracking/constellation/t_constellation_tracker.cpp b/src/xrt/tracking/constellation/t_constellation_tracker.cpp
+index 740c0d65e..a9acdff0c 100644
+--- a/src/xrt/tracking/constellation/t_constellation_tracker.cpp
++++ b/src/xrt/tracking/constellation/t_constellation_tracker.cpp
+@@ -897,8 +897,11 @@ Camera::processSampleSlow(CameraSample &sample)
+ 			// the deep escalation is rate-limited, doubling from 50 ms up to a
+ 			// ceiling of 800 ms while it keeps failing.
+ 			auto &backoff = data.deep_backoff[device->id];
+-			if (i == 1 && backoff.next_attempt_ns != 0 &&
+-			    os_monotonic_get_ns() < backoff.next_attempt_ns) {
++			// Deterministic (single threaded) mode runs the backoff on the sample clock, so that
++			// replaying a recording does not depend on how fast the host is.
++			const int64_t backoff_now_ns =
++			    tracker->single_threaded ? sample.timestamp_ns : (int64_t)os_monotonic_get_ns();
++			if (i == 1 && backoff.next_attempt_ns != 0 && backoff_now_ns < backoff.next_attempt_ns) {
+ 				continue;
+ 			}
+ 
+@@ -1040,8 +1043,7 @@ Camera::processSampleSlow(CameraSample &sample)
+ 					if (shift > 4) {
+ 						shift = 4; // 50ms << 4 = 800ms ceiling
+ 					}
+-					backoff.next_attempt_ns =
+-					    os_monotonic_get_ns() + (int64_t)(50 * U_TIME_1MS_IN_NS << shift);
++					backoff.next_attempt_ns = backoff_now_ns + (int64_t)(50 * U_TIME_1MS_IN_NS << shift);
+ 				}
+ 			}
+ 		}

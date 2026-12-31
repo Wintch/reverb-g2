@@ -1,0 +1,196 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:56:25 -0300
+Subject: [PATCH 159/160] d/wmr: Give the controller's angular velocity in
+ world space
+
+It was the raw gyro in the IMU's frame, but relations and m_predict_relation
+take it in world space. The predicted hand turned about a wrong axis: 16 degrees
+off (median) at 33 ms over 4 rad/s on recorded play, 1.7 with this. Also take the
+gyro bias off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c | 11 ++++++++++-
+ src/xrt/drivers/wmr/wmr_controller_base.h |  2 +-
+ tests/tests_wmr_output.cpp                | 24 +++++++++++++++++++++++
+ tests/tests_wmr_output_shim.c             | 17 ++++++++++++++++
+ tests/tests_wmr_output_shim.h             | 11 +++++++++++
+ 5 files changed, 63 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 6d5607265..b5a30cca6 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -1524,6 +1524,9 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	fusion_orientation = wcb->fusion.rot;
+ 	fusion_timestamp_ns = wcb->last_imu_timestamp_ns;
+ 	relation.pose.orientation = fusion_orientation;
++	// Takes the gyro to the space of the reported orientation. Offsets applied on the device side,
++	// which is all of the options below but the WMR axes one, leave it alone.
++	struct xrt_quat world_from_gyro = fusion_orientation;
+ 
+ 	// Convert the IMU-frame orientation the fusion produces into the controller's own frame, the
+ 	// same conversion wmr_hmd.c:1184 applies to the headset with the same field. The controllers
+@@ -1554,6 +1557,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	if (debug_get_bool_option_wmr_controller_wmr_axes()) {
+ 		const struct xrt_quat wmr_axes = {1.f, 0.f, 0.f, 0.f}; // Rx180: Y/Z flip
+ 		math_quat_rotate(&wmr_axes, &relation.pose.orientation, &relation.pose.orientation);
++		math_quat_rotate(&wmr_axes, &world_from_gyro, &world_from_gyro);
+ 	}
+ 	// A/B: apply the factory transform on the opposite side. For a body-frame
+ 	// correction the physical interpretation is world_from_imu * imu_from_device,
+@@ -1577,12 +1581,14 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 			imu_from_device = adjusted;
+ 		}
+ 		math_quat_rotate(&fusion_orientation, &imu_from_device, &relation.pose.orientation);
++		world_from_gyro = fusion_orientation;
+ 	}
+ 	if (debug_get_bool_option_wmr_controller_left_yaw_minus90() &&
+ 	    wcb->base.device_type == XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER) {
+ 		// OpenXR +Y yaw: -90 degrees moves the -Z pointing vector toward +X (right).
+ 		const struct xrt_quat device_yaw_minus90 = {0.f, -0.7071068f, 0.f, 0.7071068f};
+ 		math_quat_rotate(&fusion_orientation, &device_yaw_minus90, &relation.pose.orientation);
++		world_from_gyro = fusion_orientation;
+ 	}
+ 	if (debug_get_bool_option_wmr_controller_full_cal_left() &&
+ 	    wcb->base.device_type == XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER) {
+@@ -1592,8 +1598,11 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 		// does not introduce an axis permutation.
+ 		const struct xrt_quat imu_from_device_left = {0.f, 0.f, 1.f, 0.f};
+ 		math_quat_rotate(&fusion_orientation, &imu_from_device_left, &relation.pose.orientation);
++		world_from_gyro = fusion_orientation;
+ 	}
+-	relation.angular_velocity = wcb->last_angular_velocity;
++	// Relations and m_predict_relation take it in world space, the gyro measures in the IMU's.
++	const struct xrt_vec3 gyro = m_vec3_sub(wcb->last_angular_velocity, wcb->fusion.gyro_bias.value);
++	math_quat_rotate_derivative(&world_from_gyro, &gyro, &relation.angular_velocity);
+ 	last_imu_timestamp_ns = wcb->last_imu_timestamp_ns;
+ 	os_mutex_unlock(&wcb->data_lock);
+ 
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index f004a8d6b..9cfba559c 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -200,7 +200,7 @@ struct wmr_controller_base
+ 	bool led_pulse_logged;
+ 	//! Main fusion calculator.
+ 	struct m_imu_3dof fusion;
+-	//! The last angular velocity from the IMU, for prediction.
++	//! The last gyro sample, in the IMU's frame and with the fusion's bias still in it.
+ 	struct xrt_vec3 last_angular_velocity;
+ 
+ 	/*!
+diff --git a/tests/tests_wmr_output.cpp b/tests/tests_wmr_output.cpp
+index 72bf9f026..41501ddb1 100644
+--- a/tests/tests_wmr_output.cpp
++++ b/tests/tests_wmr_output.cpp
+@@ -10,6 +10,7 @@
+ #include "catch_amalgamated.hpp"
+ 
+ #include <atomic>
++#include <cmath>
+ #include <cstdlib>
+ #include <thread>
+ 
+@@ -217,3 +218,26 @@ TEST_CASE("wmr controller reports how fast the hand moves")
+ 	CHECK(tests_wmr_output_get(t, T0 + 900 * MS).speed_x == 0.0f);
+ 	tests_wmr_output_destroy(t);
+ }
++
++TEST_CASE("wmr controller turns about the axis the gyro measured")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	// Pitched up 90 degrees, rolling at 10 rad/s about its own z, which is the world's -y.
++	const float h = 0.70710678f;
++	tests_wmr_output_turn(t, T0, {h, 0.0f, 0.0f, h}, {0.0f, 0.02f, 10.02f}, {0.0f, 0.02f, 0.02f});
++
++	auto now = tests_wmr_output_get(t, T0);
++	CHECK(now.angular_velocity.x == Catch::Approx(0.0f).margin(0.001));
++	CHECK(now.angular_velocity.y == Catch::Approx(-10.0f).margin(0.001));
++	CHECK(now.angular_velocity.z == Catch::Approx(0.0f).margin(0.001));
++
++	// 0.5 rad on: the pitch, then half a radian about the device's z.
++	auto later = tests_wmr_output_get(t, T0 + 50 * MS);
++	const float c = std::cos(0.25f), s = std::sin(0.25f);
++	CHECK(later.orientation.x == Catch::Approx(h * c).margin(0.001));
++	CHECK(later.orientation.y == Catch::Approx(-h * s).margin(0.001));
++	CHECK(later.orientation.z == Catch::Approx(h * s).margin(0.001));
++	CHECK(later.orientation.w == Catch::Approx(h * c).margin(0.001));
++	CHECK(later.angular_velocity.y == Catch::Approx(-10.0f).margin(0.001));
++	tests_wmr_output_destroy(t);
++}
+diff --git a/tests/tests_wmr_output_shim.c b/tests/tests_wmr_output_shim.c
+index 482b6d74a..75cf4f33e 100644
+--- a/tests/tests_wmr_output_shim.c
++++ b/tests/tests_wmr_output_shim.c
+@@ -74,6 +74,21 @@ tests_wmr_output_imu(struct tests_wmr_output *t, int64_t host_ns, float accel_x)
+ 	os_mutex_unlock(&t->wcb.data_lock);
+ }
+ 
++void
++tests_wmr_output_turn(struct tests_wmr_output *t,
++                      int64_t host_ns,
++                      struct xrt_quat orientation,
++                      struct xrt_vec3 gyro,
++                      struct xrt_vec3 bias)
++{
++	os_mutex_lock(&t->wcb.data_lock);
++	t->wcb.last_imu_timestamp_ns = host_ns;
++	t->wcb.fusion.rot = orientation;
++	t->wcb.fusion.gyro_bias.value = bias;
++	t->wcb.last_angular_velocity = gyro;
++	os_mutex_unlock(&t->wcb.data_lock);
++}
++
+ static struct tests_wmr_output_pose
+ to_pose(const struct xrt_space_relation *r)
+ {
+@@ -83,6 +98,8 @@ to_pose(const struct xrt_space_relation *r)
+ 	    .orientation_valid = (r->relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) != 0,
+ 	    .x = r->pose.position.x,
+ 	    .speed_x = r->linear_velocity.x,
++	    .orientation = r->pose.orientation,
++	    .angular_velocity = r->angular_velocity,
+ 	};
+ }
+ 
+diff --git a/tests/tests_wmr_output_shim.h b/tests/tests_wmr_output_shim.h
+index f8d379d48..5b5dc29a0 100644
+--- a/tests/tests_wmr_output_shim.h
++++ b/tests/tests_wmr_output_shim.h
+@@ -7,6 +7,8 @@
+ 
+ #pragma once
+ 
++#include "xrt/xrt_defines.h"
++
+ #include <stdbool.h>
+ #include <stdint.h>
+ 
+@@ -23,6 +25,8 @@ struct tests_wmr_output_pose
+ 	bool orientation_valid;
+ 	float x;
+ 	float speed_x;
++	struct xrt_quat orientation;
++	struct xrt_vec3 angular_velocity;
+ };
+ 
+ struct tests_wmr_output *
+@@ -38,6 +42,13 @@ tests_wmr_output_solve_camera(struct tests_wmr_output *t, int64_t ts_ns, float x
+ //! A level IMU sample with a world acceleration along x.
+ void
+ tests_wmr_output_imu(struct tests_wmr_output *t, int64_t host_ns, float accel_x);
++//! What the fusion and the gyro say from an IMU sample at @p host_ns on.
++void
++tests_wmr_output_turn(struct tests_wmr_output *t,
++                      int64_t host_ns,
++                      struct xrt_quat orientation,
++                      struct xrt_vec3 gyro,
++                      struct xrt_vec3 bias);
+ struct tests_wmr_output_pose
+ tests_wmr_output_get(struct tests_wmr_output *t, int64_t at_ns);
+ //! Where the tracker's prior puts the controller.
+-- 
+2.47.3
+

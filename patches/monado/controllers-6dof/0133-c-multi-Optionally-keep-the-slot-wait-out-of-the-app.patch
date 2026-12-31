@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 17:04:20 -0300
+Subject: [PATCH] c/multi: Optionally keep the slot wait out of the app's GPU
+ time
+
+begin_layer holds a frame until the previous one has left its slot, and only then does the waiter look at this frame's sync object. For a light app that runs ahead, that wait was counted as GPU time, up to a whole display period.
+
+With U_PACING_APP_EXCLUDE_SLOT_WAIT=1 a frame whose sync object was already signaled is marked done at the time it was delivered. Off by default. In one game it made no clear difference on its own (25 against 28 and 24 % of frames more than 1 ms late).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../compositor/multi/comp_multi_compositor.c  | 22 +++++++++++++++++++
+ src/xrt/compositor/multi/comp_multi_private.h |  6 +++++
+ 2 files changed, 28 insertions(+)
+
+diff --git a/src/xrt/compositor/multi/comp_multi_compositor.c b/src/xrt/compositor/multi/comp_multi_compositor.c
+index b34a4d4d4..c716eccae 100644
+--- a/src/xrt/compositor/multi/comp_multi_compositor.c
++++ b/src/xrt/compositor/multi/comp_multi_compositor.c
+@@ -43,6 +43,15 @@
+ #endif
+ 
+ DEBUG_GET_ONCE_LOG_OPTION(app_frame_lag_level, "XRT_APP_FRAME_LAG_LOG_AS_LEVEL", U_LOGGING_DEBUG)
++
++/*
++ * A finished frame waits for the previous one to leave its slot before its GPU time is sampled. A light app that runs
++ * ahead then looks like it needs a whole extra display period, is woken earlier because of that, and stays ahead.
++ */
++DEBUG_GET_ONCE_BOOL_OPTION(exclude_slot_wait, "U_PACING_APP_EXCLUDE_SLOT_WAIT", false)
++
++//! A wait on a sync object shorter than this means that it had already been signaled.
++#define ALREADY_SIGNALED_NS (U_TIME_1MS_IN_NS / 4)
+ #define LOG_FRAME_LAG(...) U_LOG_IFL(debug_get_log_option_app_frame_lag_level(), u_log_get_global_level(), __VA_ARGS__)
+ 
+ /*
+@@ -289,12 +298,14 @@ run_func(void *ptr)
+ 		struct xrt_compositor_fence *xcf = mc->wait_thread.xcf;
+ 		struct xrt_compositor_semaphore *xcsem = mc->wait_thread.xcsem; // No need to ref, a move.
+ 		uint64_t value = mc->wait_thread.value;
++		int64_t held_ns = mc->wait_thread.held_ns;
+ 
+ 		// Ok to clear these on spurious wakeup as they are empty then anyways.
+ 		mc->wait_thread.frame_id = 0;
+ 		mc->wait_thread.xcf = NULL;
+ 		mc->wait_thread.xcsem = NULL;
+ 		mc->wait_thread.value = 0;
++		mc->wait_thread.held_ns = 0;
+ 
+ 		// We are being stopped, or a spurious wakeup, loop back and check running.
+ 		if (xcf == NULL && xcsem == NULL) {
+@@ -306,6 +317,8 @@ run_func(void *ptr)
+ 
+ 		os_thread_helper_unlock(&mc->wait_thread.oth);
+ 
++		int64_t wait_start_ns = os_monotonic_get_ns();
++
+ 		if (xcsem != NULL) {
+ 			wait_semaphore(mc, &xcsem, value);
+ 		}
+@@ -316,6 +329,11 @@ run_func(void *ptr)
+ 		// Sample time outside of lock.
+ 		int64_t now_ns = os_monotonic_get_ns();
+ 
++		// The GPU was done before we looked, so the time held back was not GPU work.
++		if (debug_get_bool_option_exclude_slot_wait() && now_ns - wait_start_ns < ALREADY_SIGNALED_NS) {
++			now_ns -= held_ns;
++		}
++
+ 		os_mutex_lock(&mc->msc->list_and_timing_lock);
+ 		u_pa_mark_gpu_done(mc->upa, frame_id, now_ns);
+ 		os_mutex_unlock(&mc->msc->list_and_timing_lock);
+@@ -384,6 +402,7 @@ push_fence_to_wait_thread(struct multi_compositor *mc, int64_t frame_id, struct
+ 	assert(mc->wait_thread.xcf == NULL);
+ 
+ 	mc->wait_thread.frame_id = frame_id;
++	mc->wait_thread.held_ns = mc->held_ns;
+ 	mc->wait_thread.xcf = xcf;
+ 
+ 	os_thread_helper_signal_locked(&mc->wait_thread.oth);
+@@ -406,6 +425,7 @@ push_semaphore_to_wait_thread(struct multi_compositor *mc,
+ 	assert(mc->wait_thread.xcsem == NULL);
+ 
+ 	mc->wait_thread.frame_id = frame_id;
++	mc->wait_thread.held_ns = mc->held_ns;
+ 	xrt_compositor_semaphore_reference(&mc->wait_thread.xcsem, xcsem);
+ 	mc->wait_thread.value = value;
+ 
+@@ -657,7 +677,9 @@ multi_compositor_layer_begin(struct xrt_compositor *xc, const struct xrt_layer_f
+ 	 * the GPU for this frame. This should have very little impact on GPU
+ 	 * utilisation, if any.
+ 	 */
++	int64_t hold_start_ns = os_monotonic_get_ns();
+ 	wait_for_wait_thread(mc);
++	mc->held_ns = os_monotonic_get_ns() - hold_start_ns;
+ 
+ 	assert(mc->progress.layer_count == 0);
+ 	U_ZERO(&mc->progress);
+diff --git a/src/xrt/compositor/multi/comp_multi_private.h b/src/xrt/compositor/multi/comp_multi_private.h
+index 6c7ec05f8..0d2945ba6 100644
+--- a/src/xrt/compositor/multi/comp_multi_private.h
++++ b/src/xrt/compositor/multi/comp_multi_private.h
+@@ -118,6 +118,9 @@ struct multi_compositor
+ 	//! Used to implement wait frame, only used for in process.
+ 	struct os_precise_sleeper frame_sleeper;
+ 
++	//! How long begin_layer held the current frame back, only touched by the client thread.
++	int64_t held_ns;
++
+ 	//! Used when waiting for the scheduled frame to complete.
+ 	struct os_precise_sleeper scheduled_sleeper;
+ 
+@@ -152,6 +155,9 @@ struct multi_compositor
+ 		//! Have we gotten to the loop?
+ 		bool alive;
+ 
++		//! How long begin_layer held the pushed frame back, waiting for the previous one's slot.
++		int64_t held_ns;
++
+ 		//! Is the thread waiting, if so the client should block.
+ 		bool waiting;
+ 

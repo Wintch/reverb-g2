@@ -1,0 +1,591 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 02:40:30 -0300
+Subject: [PATCH] d/wmr: A Bluetooth controller that fails to start must not
+ take the headset down
+
+A bonded controller that is asleep when the service starts does not answer the
+firmware commands, wmr_create_bt_controller() fails, and the WMR builder treated
+that as fatal for the whole system: headset gone, Simulated HMD instead. Warn and
+continue without that controller.
+
+The failure path in wmr_bt_controller_create() also logged through the
+connection that the failed controller had just freed (heap-use-after-free,
+reported by AddressSanitizer in the new test).
+
+Tests use a fake HID controller, and run the real builder source against stubbed
+driver functions.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_bt_controller.c     |   3 +-
+ src/xrt/targets/common/target_builder_wmr.c |  18 +-
+ tests/CMakeLists.txt                        |  17 ++
+ tests/tests_wmr_bt.cpp                      |  65 ++++++
+ tests/tests_wmr_builder.cpp                 |  19 ++
+ tests/tests_wmr_builder_shim.c              | 119 +++++++++++
+ tests/tests_wmr_builder_shim.h              |  28 +++
+ tests/wmr_fake_hid.hpp                      | 212 ++++++++++++++++++++
+ 8 files changed, 474 insertions(+), 7 deletions(-)
+ create mode 100644 tests/tests_wmr_bt.cpp
+ create mode 100644 tests/tests_wmr_builder.cpp
+ create mode 100644 tests/tests_wmr_builder_shim.c
+ create mode 100644 tests/tests_wmr_builder_shim.h
+ create mode 100644 tests/wmr_fake_hid.hpp
+
+diff --git a/src/xrt/drivers/wmr/wmr_bt_controller.c b/src/xrt/drivers/wmr/wmr_bt_controller.c
+index f6ab40594..e333ae704 100644
+--- a/src/xrt/drivers/wmr/wmr_bt_controller.c
++++ b/src/xrt/drivers/wmr/wmr_bt_controller.c
+@@ -206,7 +206,8 @@ wmr_bt_controller_create(struct os_hid_device *controller_hid,
+ 	// Takes ownership of the connection
+ 	struct wmr_controller_base *wcb = wmr_controller_create(&conn->base, controller_type, vid, pid, log_level);
+ 	if (wcb == NULL) {
+-		WMR_ERROR(conn, "WMR Controller (Bluetooth): Failed to create controller");
++		// The failed controller already called disconnect(), conn is freed.
++		U_LOG_IFL_E(log_level, "WMR Controller (Bluetooth): Failed to create controller");
+ 		return NULL;
+ 	}
+ 
+diff --git a/src/xrt/targets/common/target_builder_wmr.c b/src/xrt/targets/common/target_builder_wmr.c
+index 31fea1502..0d2ebb4b1 100644
+--- a/src/xrt/targets/common/target_builder_wmr.c
++++ b/src/xrt/targets/common/target_builder_wmr.c
+@@ -268,17 +268,23 @@ wmr_open_system_impl(struct xrt_builder *xb,
+ 		goto error;
+ 	}
+ 
++	// A bonded controller that is asleep or out of range fails here. That costs this
++	// controller only, not the headset.
+ 	if (left == NULL && ctrls.left != NULL) {
+-		xret = wmr_create_bt_controller(xp, ctrls.left, log_level, &left);
+-		if (xret != XRT_SUCCESS) {
+-			goto error;
++		if (wmr_create_bt_controller(xp, ctrls.left, log_level, &left) != XRT_SUCCESS) {
++			U_LOG_IFL_W(log_level,
++			            "Could not start the left Bluetooth controller (asleep or out of range?), "
++			            "continuing without it. Wake it and restart the service to use it.");
++			left = NULL;
+ 		}
+ 	}
+ 
+ 	if (right == NULL && ctrls.right != NULL) {
+-		xret = wmr_create_bt_controller(xp, ctrls.right, log_level, &right);
+-		if (xret != XRT_SUCCESS) {
+-			goto error;
++		if (wmr_create_bt_controller(xp, ctrls.right, log_level, &right) != XRT_SUCCESS) {
++			U_LOG_IFL_W(log_level,
++			            "Could not start the right Bluetooth controller (asleep or out of range?), "
++			            "continuing without it. Wake it and restart the service to use it.");
++			right = NULL;
+ 		}
+ 	}
+ 
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 9a4c4880b..d95433044 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -25,6 +25,9 @@ set(tests
+     tests_pose
+     tests_vec3_angle
+ 	)
++if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
++	list(APPEND tests tests_wmr_bt tests_wmr_builder)
++endif()
+ if(XRT_HAVE_D3D11)
+ 	list(APPEND tests tests_aux_d3d_d3d11 tests_comp_client_d3d11)
+ endif()
+@@ -73,6 +76,20 @@ target_link_libraries(tests_quat_change_of_basis PRIVATE aux_math)
+ target_link_libraries(tests_quat_swing_twist PRIVATE aux_math)
+ target_link_libraries(tests_vec3_angle PRIVATE aux_math)
+ 
++if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
++	target_link_libraries(tests_wmr_bt PRIVATE drv_wmr drv_includes xrt-interfaces aux_os)
++	target_sources(tests_wmr_builder PRIVATE tests_wmr_builder_shim.c)
++	target_link_libraries(
++		tests_wmr_builder PRIVATE drv_includes xrt-interfaces xrt-external-cjson
++		)
++	target_include_directories(
++		tests_wmr_builder
++		PRIVATE
++			${PROJECT_SOURCE_DIR}/src/xrt/targets/common
++			${PROJECT_SOURCE_DIR}/src/xrt/targets/helpers
++		)
++endif()
++
+ if(XRT_BUILD_DRIVER_HANDTRACKING)
+ 	target_link_libraries(
+ 		tests_levenbergmarquardt
+diff --git a/tests/tests_wmr_bt.cpp b/tests/tests_wmr_bt.cpp
+new file mode 100644
+index 000000000..73ec7ecdf
+--- /dev/null
++++ b/tests/tests_wmr_bt.cpp
+@@ -0,0 +1,65 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  WMR Bluetooth controller tests against a fake HID device.
++ */
++
++#include "wmr_fake_hid.hpp"
++
++#include "xrt/xrt_device.h"
++#include "xrt/xrt_prober.h"
++
++#include "wmr/wmr_bt_controller.h"
++#include "wmr/wmr_common.h"
++#include "wmr/wmr_interface.h"
++
++#include "catch_amalgamated.hpp"
++
++
++static FakeController *g_prober_ctrl = NULL;
++
++static int
++fake_open_hid_interface(struct xrt_prober *,
++                        struct xrt_prober_device *,
++                        int,
++                        struct os_hid_device **out_hid_dev)
++{
++	*out_hid_dev = fake_hid_open(*g_prober_ctrl);
++	return 0;
++}
++
++static int
++fake_get_string_descriptor(struct xrt_prober *,
++                           struct xrt_prober_device *,
++                           enum xrt_prober_string which,
++                           unsigned char *buffer,
++                           size_t max_length)
++{
++	const char *s = which == XRT_PROBER_STRING_PRODUCT ? WMR_CONTROLLER_LEFT_PRODUCT_STRING : "00:11:22:33:44:55";
++	return snprintf((char *)buffer, max_length, "%s", s);
++}
++
++TEST_CASE("wmr_bt: a controller that does not answer fails on its own")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	ctrl.asleep = true;
++	g_prober_ctrl = &ctrl;
++
++	struct xrt_prober xp = {};
++	xp.open_hid_interface = fake_open_hid_interface;
++	xp.get_string_descriptor = fake_get_string_descriptor;
++
++	struct xrt_prober_device xpdev = {};
++	xpdev.vendor_id = MICROSOFT_VID;
++	xpdev.product_id = REVERB_G2_CONTROLLER_PID;
++	xpdev.bus = XRT_BUS_TYPE_BLUETOOTH;
++
++	struct xrt_device *xdev = NULL;
++	xrt_result_t xret = wmr_create_bt_controller(&xp, &xpdev, U_LOGGING_WARN, &xdev);
++
++	CHECK(xret == XRT_ERROR_DEVICE_CREATION_FAILED);
++	CHECK(xdev == NULL);
++	CHECK(ctrl.open_handles == 0);
++}
+diff --git a/tests/tests_wmr_builder.cpp b/tests/tests_wmr_builder.cpp
+new file mode 100644
+index 000000000..f49307632
+--- /dev/null
++++ b/tests/tests_wmr_builder.cpp
+@@ -0,0 +1,19 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++
++#include "tests_wmr_builder_shim.h"
++
++#include "catch_amalgamated.hpp"
++
++
++TEST_CASE("wmr builder: a failed Bluetooth controller does not take the headset with it")
++{
++	struct tests_wmr_builder_result r = tests_wmr_builder_open_system();
++
++	CHECK(r.xret == 0);
++	CHECK(r.head_is_set);
++	CHECK(r.left_is_null);
++	CHECK(r.right_is_null);
++	CHECK(r.xdev_count == 1);
++	CHECK(r.head_destroyed == 0);
++}
+diff --git a/tests/tests_wmr_builder_shim.c b/tests/tests_wmr_builder_shim.c
+new file mode 100644
+index 000000000..9c66dd2d0
+--- /dev/null
++++ b/tests/tests_wmr_builder_shim.c
+@@ -0,0 +1,119 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Runs the real WMR builder against stubbed driver functions.
++ */
++
++#include "../src/xrt/targets/common/target_builder_wmr.c"
++
++#include "tests_wmr_builder_shim.h"
++
++
++static struct xrt_prober_device fake_holo, fake_companion, fake_left, fake_right;
++static struct xrt_device fake_head;
++static int head_destroyed;
++
++static void
++fake_head_destroy(struct xrt_device *xdev)
++{
++	head_destroyed++;
++}
++
++void
++wmr_find_headset(struct xrt_prober *xp,
++                 struct xrt_prober_device **xpdevs,
++                 size_t xpdev_count,
++                 enum u_logging_level log_level,
++                 struct wmr_headset_search_results *out_whsr)
++{
++	out_whsr->xpdev_holo = &fake_holo;
++	out_whsr->xpdev_companion = &fake_companion;
++	out_whsr->type = WMR_HEADSET_REVERB_G2;
++}
++
++void
++wmr_find_bt_controller_pair(struct xrt_prober *xp,
++                            struct xrt_prober_device **xpdevs,
++                            size_t xpdev_count,
++                            enum u_logging_level log_level,
++                            struct wmr_bt_controllers_search_results *out_wbtcsr)
++{
++	out_wbtcsr->left = &fake_left;
++	out_wbtcsr->right = &fake_right;
++}
++
++xrt_result_t
++wmr_create_headset(struct xrt_prober *xp,
++                   struct xrt_prober_device *xpdev_holo,
++                   struct xrt_prober_device *xpdev_companion,
++                   enum wmr_headset_type type,
++                   enum u_logging_level log_level,
++                   struct xrt_device **out_hmd,
++                   struct xrt_device **out_left,
++                   struct xrt_device **out_right,
++                   struct xrt_device **out_ht_left,
++                   struct xrt_device **out_ht_right)
++{
++	fake_head.destroy = fake_head_destroy;
++	*out_hmd = &fake_head;
++	return XRT_SUCCESS;
++}
++
++xrt_result_t
++wmr_create_bt_controller(struct xrt_prober *xp,
++                         struct xrt_prober_device *xpdev,
++                         enum u_logging_level log_level,
++                         struct xrt_device **out_xdev)
++{
++	return XRT_ERROR_DEVICE_CREATION_FAILED;
++}
++
++// Only referenced by t_builder_wmr_create, not used by the test.
++xrt_result_t
++t_builder_open_system_static_roles(struct xrt_builder *xb,
++                                   cJSON *config,
++                                   struct xrt_prober *xp,
++                                   struct xrt_session_event_sink *broadcast,
++                                   struct xrt_system_devices **out_xsysd,
++                                   struct xrt_space_overseer **out_xso)
++{
++	return XRT_ERROR_DEVICE_CREATION_FAILED;
++}
++
++static xrt_result_t
++fake_lock_list(struct xrt_prober *xp, struct xrt_prober_device ***out_devices, size_t *out_device_count)
++{
++	static struct xrt_prober_device *none[1];
++	*out_devices = none;
++	*out_device_count = 0;
++	return XRT_SUCCESS;
++}
++
++static xrt_result_t
++fake_unlock_list(struct xrt_prober *xp, struct xrt_prober_device ***devices)
++{
++	return XRT_SUCCESS;
++}
++
++struct tests_wmr_builder_result
++tests_wmr_builder_open_system(void)
++{
++	struct xrt_prober xp = {0};
++	xp.lock_list = fake_lock_list;
++	xp.unlock_list = fake_unlock_list;
++
++	struct xrt_system_devices xsysd = {0};
++	struct t_builder_roles_helper tbrh = {0};
++
++	xrt_result_t xret = wmr_open_system_impl(NULL, NULL, &xp, NULL, &xsysd, NULL, &tbrh);
++
++	return (struct tests_wmr_builder_result){
++	    .xret = xret,
++	    .head_is_set = tbrh.head == &fake_head,
++	    .left_is_null = tbrh.left == NULL,
++	    .right_is_null = tbrh.right == NULL,
++	    .xdev_count = (int)xsysd.static_xdev_count,
++	    .head_destroyed = head_destroyed,
++	};
++}
+diff --git a/tests/tests_wmr_builder_shim.h b/tests/tests_wmr_builder_shim.h
+new file mode 100644
+index 000000000..c5ffd8fe8
+--- /dev/null
++++ b/tests/tests_wmr_builder_shim.h
+@@ -0,0 +1,28 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++
++#pragma once
++
++#include <stdbool.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct tests_wmr_builder_result
++{
++	int xret;
++	bool head_is_set;
++	bool left_is_null;
++	bool right_is_null;
++	int xdev_count;
++	int head_destroyed;
++};
++
++//! Open a system with a headset present and two controllers that fail to be created.
++struct tests_wmr_builder_result
++tests_wmr_builder_open_system(void);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/tests/wmr_fake_hid.hpp b/tests/wmr_fake_hid.hpp
+new file mode 100644
+index 000000000..47258c21b
+--- /dev/null
++++ b/tests/wmr_fake_hid.hpp
+@@ -0,0 +1,212 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  A fake HP Reverb G2 motion controller behind @ref os_hid_device.
++ */
++
++#pragma once
++
++#include "os/os_hid.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <deque>
++#include <filesystem>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include <sys/stat.h>
++
++
++//! State of the fake controller, it outlives the HID handles opened on it.
++struct FakeController
++{
++	std::mutex mutex;
++	std::deque<std::vector<uint8_t>> replies;
++	std::vector<std::vector<uint8_t>> writes;
++
++	std::atomic<bool> asleep{false};    //!< Answers nothing.
++	std::atomic<bool> gone{false};      //!< Reads and writes fail, like a removed hidraw node.
++	std::atomic<bool> streaming{true};  //!< Sends input reports.
++	std::atomic<int> open_handles{0};
++	std::atomic<int> packets_read{0};
++	uint32_t ticks = 0;
++
++	std::vector<std::vector<uint8_t>>
++	written()
++	{
++		std::lock_guard<std::mutex> lock(mutex);
++		return writes;
++	}
++
++	size_t
++	count_report(uint8_t id)
++	{
++		size_t n = 0;
++		for (const auto &w : written()) {
++			n += !w.empty() && w[0] == id;
++		}
++		return n;
++	}
++};
++
++struct FakeHid
++{
++	struct os_hid_device base;
++	FakeController *ctrl;
++};
++
++static void
++fake_fw_reply(FakeController &c, const uint8_t *cmd)
++{
++	std::vector<uint8_t> r(78, 0);
++	r[0] = cmd[1] == 0x02 ? 0x02 : 0x06;
++	r[2] = cmd[1];
++
++	if (cmd[1] == 0x02) {
++		uint8_t blk = cmd[2];
++		uint32_t addr = cmd[3] | (cmd[4] << 8) | (cmd[5] << 16) | ((uint32_t)cmd[6] << 24);
++
++		// Block 0 has the FW revision, block 3 the serial number at 0x84.
++		std::vector<uint8_t> block(blk == 0 ? 0x40 : 0x94, 0);
++		if (blk == 3) {
++			memcpy(&block[0x84], "FAKE0001", 8);
++		}
++
++		uint32_t remain = addr == 0xffffffff ? (uint32_t)block.size() : addr;
++		uint32_t len = remain > 68 ? 68 : remain;
++		uint32_t left = remain - len;
++
++		r[4] = blk;
++		r[5] = left & 0xff;
++		r[6] = (left >> 8) & 0xff;
++		r[9] = (uint8_t)len;
++		memcpy(&r[10], &block[block.size() - remain], len);
++	}
++
++	c.replies.push_back(r);
++}
++
++static int
++fake_read(struct os_hid_device *dev, uint8_t *data, size_t size, int milliseconds)
++{
++	FakeController &c = *reinterpret_cast<FakeHid *>(dev)->ctrl;
++	if (c.gone) {
++		return -1;
++	}
++
++	{
++		std::lock_guard<std::mutex> lock(c.mutex);
++		if (!c.replies.empty()) {
++			std::vector<uint8_t> r = c.replies.front();
++			c.replies.pop_front();
++			size_t n = r.size() < size ? r.size() : size;
++			memcpy(data, r.data(), n);
++			return (int)n;
++		}
++	}
++
++	if (c.asleep || !c.streaming) {
++		std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds < 10 ? milliseconds : 10));
++		return 0;
++	}
++
++	std::this_thread::sleep_for(std::chrono::milliseconds(5));
++
++	// Input report: id 1 followed by 44 bytes, with a non-zero IMU sample.
++	uint8_t packet[45] = {0};
++	packet[0] = 0x01;
++	packet[1] = 0x04; // Menu button held.
++	packet[2] = 0xff; // Stick centred.
++	packet[3] = 0xf7;
++	packet[4] = 0x7f;
++	packet[8] = 200;   // Battery.
++	packet[15] = 0x10; // Accelerometer.
++	packet[21] = 0x10; // Gyroscope.
++	c.ticks += 50000;
++	memcpy(&packet[29], &c.ticks, 4);
++
++	size_t n = sizeof(packet) < size ? sizeof(packet) : size;
++	memcpy(data, packet, n);
++	c.packets_read++;
++	return (int)n;
++}
++
++static int
++fake_write(struct os_hid_device *dev, const uint8_t *data, size_t size)
++{
++	FakeController &c = *reinterpret_cast<FakeHid *>(dev)->ctrl;
++	if (c.gone) {
++		return -1;
++	}
++
++	std::lock_guard<std::mutex> lock(c.mutex);
++	c.writes.emplace_back(data, data + size);
++	bool fw = size >= 7 && data[0] == 0x06 && (data[1] == 0x00 || data[1] == 0x02 || data[1] == 0x04);
++	if (fw && !c.asleep) {
++		fake_fw_reply(c, data);
++	}
++	return (int)size;
++}
++
++static void
++fake_destroy(struct os_hid_device *dev)
++{
++	FakeHid *hid = reinterpret_cast<FakeHid *>(dev);
++	hid->ctrl->open_handles--;
++	delete hid;
++}
++
++static struct os_hid_device *
++fake_hid_open(FakeController &c)
++{
++	FakeHid *hid = new FakeHid{};
++	hid->base.read = fake_read;
++	hid->base.write = fake_write;
++	hid->base.destroy = fake_destroy;
++	hid->ctrl = &c;
++	c.open_handles++;
++	return &hid->base;
++}
++
++//! Point the config dir at a temporary one holding the calibration cache of the fake controller, removed on destruction.
++struct FakeConfigDir
++{
++	std::string path;
++
++	FakeConfigDir()
++	{
++		const char *tmp = getenv("TMPDIR");
++		path = std::string(tmp != NULL ? tmp : "/tmp") + "/wmr-test-XXXXXX";
++		if (mkdtemp(&path[0]) == NULL) {
++			abort();
++		}
++		mkdir((path + "/monado").c_str(), 0700);
++		mkdir((path + "/monado/wmr").c_str(), 0700);
++
++		FILE *f = fopen((path + "/monado/wmr/controller_FAKE0001.json").c_str(), "w");
++		if (f == NULL) {
++			abort();
++		}
++		fputs("{\"CalibrationInformation\":{\"InertialSensors\":[],\"ControllerLeds\":[]}}", f);
++		fclose(f);
++
++		setenv("XDG_CONFIG_HOME", path.c_str(), 1);
++	}
++
++	~FakeConfigDir()
++	{
++		std::error_code ec;
++		std::filesystem::remove_all(path, ec);
++	}
++
++	FakeConfigDir(const FakeConfigDir &) = delete;
++	FakeConfigDir &
++	operator=(const FakeConfigDir &) = delete;
++};

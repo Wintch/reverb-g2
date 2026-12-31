@@ -1,0 +1,646 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 04:53:56 -0300
+Subject: [PATCH] tests: Add a headless replay of constellation recordings, and
+ a salvage script
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/CMakeLists.txt |   9 +
+ tests/ct_replay.cpp  | 481 +++++++++++++++++++++++++++++++++++++++++++
+ tests/ct_salvage.py  | 121 +++++++++++
+ 3 files changed, 611 insertions(+)
+ create mode 100644 tests/ct_replay.cpp
+ create mode 100644 tests/ct_salvage.py
+
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 37eb6f469..add82db65 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -145,3 +145,12 @@ endif()
+ if(XRT_HAVE_VULKAN AND XRT_HAVE_D3D12)
+ 	target_link_libraries(tests_aux_d3d_d3d12 PRIVATE comp_util aux_vk)
+ endif()
++
++# Offline replay of constellation tracker recordings, a tool and not a test.
++if(XRT_HAVE_OPENCV)
++	add_executable(ct_replay ct_replay.cpp)
++	target_link_libraries(
++		ct_replay PRIVATE constellation xrt-interfaces tracking-includes aux_os aux_util aux_math aux_tracking
++		)
++	target_include_directories(ct_replay PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
++endif()
+diff --git a/tests/ct_replay.cpp b/tests/ct_replay.cpp
+new file mode 100644
+index 000000000..70fa8a8a4
+--- /dev/null
++++ b/tests/ct_replay.cpp
+@@ -0,0 +1,481 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Headless replay of a constellation tracker recording.
++ *
++ * Reads a file written by CONSTELLATION_TRACKER_DATA_RECORDER_OUTPUT, pushes every sample through the
++ * real ConstellationTracker in single threaded mode and writes one CSV line per sample and device.
++ *
++ * What the recording holds: camera calibrations, LED models, and per sample the blobs, the camera
++ * pose in the world, the prior each device gave live and the pose the live FAST path found. It holds
++ * no IMU data, no images and no slow path results.
++ *
++ * Consequences:
++ *  - `--prior recorded` feeds the live prior (open loop on the prior). A change in the tracker cannot
++ *    influence later priors, so it shows per sample differences, not how a session would evolve.
++ *  - `--prior replay` builds the prior from the replay's own accepted solves (closed loop), the same
++ *    way the WMR driver does it (relation history).
++ *  - The driver's gravity gate, yaw prior and yaw correction need the IMU fusion orientation.
++ *    `--orient live` stands in for it with the orientation the live run found within 100 ms of the
++ *    sample: that leaks the live answer into the replay, and the gates are off where live found
++ *    nothing. `--orient none` runs without any of them. The yaw correction is never replayed.
++ *  - The blob tracker's label continuity is emulated by blob ID, per camera.
++ */
++
++#include "constellation/t_constellation_tracker_internal.hpp"
++#include "constellation/t_constellation_tracker_dataset.hpp"
++
++#include "math/m_api.h"
++#include "math/m_relation_history.h"
++#include "os/os_time.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <map>
++#include <memory>
++#include <set>
++#include <string>
++
++using namespace xrt::tracking::constellation;
++
++namespace {
++
++// The settings of the recorded sessions (driver side).
++constexpr float GRAVITY_GATE_DEG = 30.f;
++constexpr float YAW_PRIOR_DEG = 60.f;
++constexpr uint32_t YAW_LOCK_AFTER = 13; // Accepted solves before the yaw prior engages.
++constexpr float MAX_WORLD_RANGE_M = 1000.f;
++constexpr int64_t ORIENT_WINDOW_NS = 100 * 1000 * 1000;
++
++struct Options
++{
++	bool recorded_prior = false;
++	bool no_prior = false;
++	bool live_orient = true;
++	bool slow = true;
++	size_t limit = SIZE_MAX;
++};
++
++struct ReplayDevice
++{
++	t_constellation_tracker_device base;
++	t_constellation_tracker_tracking_source source;
++	const Options *options;
++
++	m_relation_history *history;
++	uint32_t accepted;
++
++	//! Orientations the live run found, by sample time.
++	std::multimap<int64_t, xrt_quat> live_orientations;
++
++	// Set for the sample being processed.
++	std::optional<xrt_pose> recorded_prior;
++	int64_t now_ns;
++	bool delivered;
++
++	const xrt_quat *
++	reference(int64_t when_ns) const
++	{
++		if (!options->live_orient) {
++			return nullptr;
++		}
++		const xrt_quat *best = nullptr;
++		int64_t best_dt = ORIENT_WINDOW_NS;
++		for (auto it = live_orientations.lower_bound(when_ns - ORIENT_WINDOW_NS);
++		     it != live_orientations.end() && it->first <= when_ns + ORIENT_WINDOW_NS; ++it) {
++			int64_t dt = std::llabs(it->first - when_ns);
++			if (dt <= best_dt) {
++				best_dt = dt;
++				best = &it->second;
++			}
++		}
++		return best;
++	}
++};
++
++xrt_vec3
++down_in_body(const xrt_quat &q)
++{
++	xrt_quat inv;
++	math_quat_invert(&q, &inv);
++	xrt_vec3 down = {0.f, -1.f, 0.f};
++	math_quat_rotate_vec3(&inv, &down, &down);
++	return down;
++}
++
++void
++push_sample(t_constellation_tracker_device *tcd, t_constellation_tracker_sample *s)
++{
++	ReplayDevice *d = container_of(tcd, ReplayDevice, base);
++	const xrt_vec3 &p = s->pose.position;
++
++	if (!math_vec3_validate(&p) || !math_quat_validate_within_1_percent(&s->pose.orientation) ||
++	    std::fabs(p.x) > MAX_WORLD_RANGE_M || std::fabs(p.y) > MAX_WORLD_RANGE_M ||
++	    std::fabs(p.z) > MAX_WORLD_RANGE_M) {
++		return;
++	}
++
++	if (const xrt_quat *ref = d->reference(s->timestamp_ns)) {
++		xrt_vec3 a = down_in_body(s->pose.orientation);
++		xrt_vec3 b = down_in_body(*ref);
++		float dot = std::clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1.f, 1.f);
++		if (std::acos(dot) * 180.f / (float)M_PI > GRAVITY_GATE_DEG) {
++			return;
++		}
++		if (d->accepted >= YAW_LOCK_AFTER) {
++			xrt_quat inv, delta, swing, twist;
++			math_quat_invert(ref, &inv);
++			math_quat_rotate(&s->pose.orientation, &inv, &delta);
++			const xrt_vec3 up = {0.f, 1.f, 0.f};
++			math_quat_decompose_swing_twist(&delta, &up, &swing, &twist);
++			float yaw = std::fabs(2.f * std::atan2(twist.y, twist.w)) * 180.f / (float)M_PI;
++			if (yaw > 180.f) {
++				yaw = 360.f - yaw;
++			}
++			if (yaw > YAW_PRIOR_DEG) {
++				return;
++			}
++		}
++	}
++
++	xrt_space_relation rel = XRT_SPACE_RELATION_ZERO;
++	rel.pose = s->pose;
++	rel.relation_flags = (xrt_space_relation_flags)(
++	    XRT_SPACE_RELATION_POSITION_VALID_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT |
++	    XRT_SPACE_RELATION_ORIENTATION_VALID_BIT | XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT);
++	m_relation_history_push(d->history, &rel, s->timestamp_ns);
++	d->accepted++;
++	d->delivered = true;
++}
++
++void
++get_tracked_pose(t_constellation_tracker_tracking_source *src, int64_t when_ns, xrt_space_relation *out)
++{
++	ReplayDevice *d = container_of(src, ReplayDevice, source);
++	*out = XRT_SPACE_RELATION_ZERO;
++	if (d->options->no_prior) {
++		return;
++	}
++	if (!d->options->recorded_prior) {
++		m_relation_history_get(d->history, when_ns, out);
++		return;
++	}
++	if (d->recorded_prior.has_value()) {
++		out->pose = *d->recorded_prior;
++		out->relation_flags = (xrt_space_relation_flags)(XRT_SPACE_RELATION_POSITION_VALID_BIT |
++		                                                 XRT_SPACE_RELATION_ORIENTATION_VALID_BIT);
++	}
++}
++
++bool
++get_trusted_orientation(t_constellation_tracker_tracking_source *src, int64_t when_ns, xrt_quat *out, float *out_rad)
++{
++	ReplayDevice *d = container_of(src, ReplayDevice, source);
++	const xrt_quat *ref = d->reference(when_ns);
++	if (ref == nullptr || d->accepted < YAW_LOCK_AFTER) {
++		return false;
++	}
++	*out = *ref;
++	*out_rad = YAW_PRIOR_DEG * (float)M_PI / 180.f;
++	return true;
++}
++
++//! Stands in for t_rift_blobwatch: labels follow a blob ID from one frame of a camera to the next.
++struct ReplayBlobwatch
++{
++	t_blobwatch base;
++	std::map<uint32_t, std::pair<t_constellation_device_id_t, t_constellation_led_id_it>> labels;
++
++	void
++	apply(CameraSample &sample)
++	{
++		decltype(labels) kept;
++		for (uint32_t i = 0; i < sample.blob_count; i++) {
++			t_blob &b = sample.blobs[i];
++			b.matched_device_id = XRT_CONSTELLATION_INVALID_DEVICE_ID;
++			b.matched_device_led_id = XRT_CONSTELLATION_INVALID_LED_ID;
++			auto it = labels.find(b.blob_id);
++			if (it != labels.end()) {
++				b.matched_device_id = it->second.first;
++				b.matched_device_led_id = it->second.second;
++				kept.insert(*it);
++			}
++		}
++		labels = std::move(kept);
++	}
++};
++
++void
++mark_blob_device(t_blobwatch *tbw, const t_blob_observation *tbo, t_constellation_device_id_t device_id)
++{
++	ReplayBlobwatch *bw = container_of(tbw, ReplayBlobwatch, base);
++	for (uint32_t i = 0; i < tbo->num_blobs; i++) {
++		const t_blob &b = tbo->blobs[i];
++		if (b.matched_device_id == device_id) {
++			bw->labels[b.blob_id] = {b.matched_device_id, b.matched_device_led_id};
++		}
++	}
++}
++
++void
++blobwatch_destroy(t_blobwatch *)
++{}
++
++struct Result
++{
++	bool found = false;
++	xrt_pose world = XRT_POSE_IDENTITY;
++	uint32_t matched = 0;
++	float reproj_px = 0.f;
++};
++
++//! World pose of a found pose, scored against the blobs of @p sample (labels of @p sample are used).
++Result
++score(const DeviceState *state, const CameraSample &sample, Camera &camera, Device &device)
++{
++	Result r;
++	if (state == nullptr || !state->found_pose.has_value() || !sample.Txr_world_cam.has_value()) {
++		return r;
++	}
++	xrt_pose Tcv = state->found_pose->Tcv_cam_device;
++	xrt_pose Txr_cam_device;
++	math_pose_convert_opencv(&Tcv, &Txr_cam_device);
++	math_pose_transform(&sample.Txr_world_cam.value(), &Txr_cam_device, &r.world);
++
++	auto blobs = std::make_unique<CameraSample>(sample);
++	pose_metrics m{};
++	pose_metrics_evaluate_pose(&m, &Tcv, blobs->blobs, blobs->blob_count, &device.params.led_model, device.id,
++	                           &camera.model, NULL, nullptr);
++	r.found = true;
++	r.matched = m.matched_blobs;
++	r.reproj_px = m.matched_blobs > 0 ? std::sqrt(m.reprojection_error / m.matched_blobs) : 0.f;
++	return r;
++}
++
++size_t
++encoded_size(const DatasetReader &data)
++{
++	size_t n = 8;
++	for (auto &m : data.mosaics) {
++		n += 4 + m.camera_calibrations.size() *
++		             (8 + 9 * 8 + ARRAY_SIZE(t_camera_calibration{}.distortion_parameters_as_array) * 8 + 1);
++	}
++	for (auto &d : data.devices) {
++		n += 1 + 1 + 4 + d.leds.size() * 33;
++	}
++	for (auto &s : data.samples) {
++		n += 1 + 8 + 8 + 4 + s.blob_count * 50 + 1 + (s.Txr_world_cam ? 28 : 0) + 4 + 8;
++		for (uint32_t i = 0; i < s.device_count; i++) {
++			n += 1 + 1 + (s.device_states[i].Txr_world_device_prior ? 28 : 0) + 1 +
++			     (s.device_states[i].found_pose ? 28 : 0);
++		}
++	}
++	return n;
++}
++
++int
++usage()
++{
++	fprintf(stderr,
++	        "usage: ct_replay <ct-rec.bin> <out.csv> [--prior replay|recorded|none] [--orient live|none]\n"
++	        "                 [--slow on|off] [--limit SAMPLES]\n"
++	        "Tracker options are read from the environment (WMR_CONSTELLATION_SEED_PRIOR defaults to 1).\n");
++	return 2;
++}
++
++} // namespace
++
++int
++main(int argc, char **argv)
++{
++	if (argc < 3) {
++		return usage();
++	}
++	Options opt;
++	for (int i = 3; i < argc; i += 2) {
++		if (i + 1 >= argc) {
++			return usage();
++		}
++		std::string k = argv[i], v = argv[i + 1];
++		if (k == "--prior" && (v == "replay" || v == "recorded" || v == "none")) {
++			opt.recorded_prior = v == "recorded";
++			opt.no_prior = v == "none";
++		} else if (k == "--orient" && (v == "live" || v == "none")) {
++			opt.live_orient = v == "live";
++		} else if (k == "--slow" && (v == "on" || v == "off")) {
++			opt.slow = v == "on";
++		} else if (k == "--limit") {
++			opt.limit = std::stoull(v);
++		} else {
++			return usage();
++		}
++	}
++
++	setenv("WMR_CONSTELLATION_SEED_PRIOR", "1", 0);
++	unsetenv("CONSTELLATION_TRACKER_DATA_RECORDER_OUTPUT");
++
++	const int64_t start_ns = os_monotonic_get_ns();
++	auto data = std::make_unique<DatasetReader>(argv[1]);
++
++	FILE *f = fopen(argv[1], "rb");
++	fseek(f, 0, SEEK_END);
++	const size_t file_size = ftell(f);
++	fclose(f);
++	fprintf(stderr, "read %zu samples, %zu devices; %zu of %zu bytes accounted for\n", data->samples.size(),
++	        data->devices.size(), encoded_size(*data), file_size);
++
++	t_constellation_tracker_params params = {};
++	params.flags = T_CONSTELLATION_TRACKER_FLAGS_DETERMINISTIC;
++	params.num_mosaics = data->mosaics.size();
++	for (size_t i = 0; i < data->mosaics.size(); i++) {
++		params.mosaics[i].num_cameras = data->mosaics[i].camera_calibrations.size();
++		for (size_t j = 0; j < params.mosaics[i].num_cameras; j++) {
++			// Camera poses come with each sample, the configured one is never read.
++			params.mosaics[i].cameras[j].calibration = data->mosaics[i].camera_calibrations[j];
++			params.mosaics[i].cameras[j].pose_in_origin = XRT_POSE_IDENTITY;
++			params.mosaics[i].cameras[j].has_concrete_pose = true;
++		}
++	}
++	auto tracker = std::make_unique<ConstellationTracker>(&params);
++
++	std::vector<std::unique_ptr<ReplayDevice>> devices;
++	for (auto &dd : data->devices) {
++		auto d = std::make_unique<ReplayDevice>();
++		d->base.push_constellation_tracker_sample = push_sample;
++		d->source = {};
++		d->source.get_tracked_pose = get_tracked_pose;
++		d->source.get_trusted_orientation = get_trusted_orientation;
++		d->options = &opt;
++		d->accepted = 0;
++		m_relation_history_create(&d->history);
++
++		// The recorder stores the model already flipped to OpenCV space and addDevice flips it
++		// again, so undo it here.
++		std::vector<t_constellation_tracker_led> leds = dd.leds;
++		for (auto &led : leds) {
++			led.position.y = -led.position.y;
++			led.position.z = -led.position.z;
++			led.normal.y = -led.normal.y;
++			led.normal.z = -led.normal.z;
++		}
++		t_constellation_tracker_device_params dp = {};
++		dp.led_model.leds = leds.data();
++		dp.led_model.led_count = leds.size();
++		dp.tracking_source = &d->source;
++		dp.max_camera_range_m = 3.0f;
++		tracker->addDevice(&dp, &d->base);
++		devices.push_back(std::move(d));
++	}
++
++	const size_t count = std::min(opt.limit, data->samples.size());
++
++	for (size_t n = 0; n < count; n++) {
++		const CameraSample &rec = data->samples[n];
++		if (!rec.Txr_world_cam.has_value()) {
++			continue;
++		}
++		for (uint32_t i = 0; i < rec.device_count; i++) {
++			const DeviceState &s = rec.device_states[i];
++			if (!s.found_pose.has_value() || (size_t)s.device_id >= devices.size()) {
++				continue;
++			}
++			xrt_pose Tcv = s.found_pose->Tcv_cam_device, cam, world;
++			math_pose_convert_opencv(&Tcv, &cam);
++			math_pose_transform(&rec.Txr_world_cam.value(), &cam, &world);
++			devices[s.device_id]->live_orientations.emplace(rec.timestamp_ns, world.orientation);
++		}
++	}
++
++	std::vector<ReplayBlobwatch> watches(XRT_TRACKING_MAX_CAMS);
++	for (auto &w : watches) {
++		w.base.mark_blob_device = mark_blob_device;
++		w.base.destroy = blobwatch_destroy;
++	}
++
++	FILE *out = fopen(argv[2], "w");
++	if (out == NULL) {
++		perror(argv[2]);
++		return 1;
++	}
++	fprintf(out,
++	        "sample,t_ns,camera,device,blobs,found,path,delivered,x,y,z,matched,reproj_px,live_found,live_x,"
++	        "live_y,live_z,live_matched,live_reproj_px,dist_m,fast_us,slow_us\n");
++
++	for (size_t n = 0; n < count; n++) {
++		auto live = std::make_unique<CameraSample>(data->samples[n]);
++		auto sample = std::make_unique<CameraSample>(*live);
++		Camera &camera = *tracker->mosaics[sample->mosaic_index]->cameras[sample->camera_index];
++		ReplayBlobwatch &bw = watches[sample->camera_index];
++
++		bw.apply(*sample);
++		sample->source = &bw.base;
++		sample->device_states = {};
++		sample->device_count = 0;
++
++		for (auto &d : devices) {
++			d->delivered = false;
++			d->recorded_prior.reset();
++		}
++		for (uint32_t i = 0; i < live->device_count; i++) {
++			const DeviceState &s = live->device_states[i];
++			if ((size_t)s.device_id < devices.size()) {
++				devices[s.device_id]->recorded_prior = s.Txr_world_device_prior;
++			}
++		}
++
++		int64_t t0 = os_monotonic_get_ns();
++		bool need_slow = camera.processSampleFast(*sample);
++		int64_t t1 = os_monotonic_get_ns();
++
++		bool fast_found[XRT_CONSTELLATION_MAX_DEVICES] = {};
++		for (uint32_t i = 0; i < sample->device_count; i++) {
++			fast_found[sample->device_states[i].device_id] = sample->device_states[i].found_pose.has_value();
++		}
++
++		if (need_slow && opt.slow) {
++			camera.processSampleSlow(*sample);
++		}
++		int64_t t2 = os_monotonic_get_ns();
++
++		for (size_t id = 0; id < devices.size(); id++) {
++			Device &device = *tracker->devices[id];
++			Result r = score(sample->getDeviceState(id).value_or(nullptr), *sample, camera, device);
++			Result l = score(live->getDeviceState(id).value_or(nullptr), *live, camera, device);
++
++			fprintf(out, "%zu,%" PRId64 ",%u,%zu,%u,%d,%s,%d,", n, sample->timestamp_ns,
++			        sample->camera_index, id, sample->blob_count, r.found,
++			        !r.found ? "none" : (fast_found[id] ? "fast" : "slow"), devices[id]->delivered);
++			if (r.found) {
++				fprintf(out, "%.4f,%.4f,%.4f,%u,%.3f,", r.world.position.x, r.world.position.y,
++				        r.world.position.z, r.matched, r.reproj_px);
++			} else {
++				fprintf(out, ",,,,,");
++			}
++			fprintf(out, "%d,", l.found);
++			if (l.found) {
++				fprintf(out, "%.4f,%.4f,%.4f,%u,%.3f,", l.world.position.x, l.world.position.y,
++				        l.world.position.z, l.matched, l.reproj_px);
++			} else {
++				fprintf(out, ",,,,,");
++			}
++			if (r.found && l.found) {
++				xrt_vec3 a = r.world.position, b = l.world.position;
++				fprintf(out, "%.4f", std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) +
++				                               (a.z - b.z) * (a.z - b.z)));
++			}
++			fprintf(out, ",%.1f,%.1f\n", (t1 - t0) / 1e3, (t2 - t1) / 1e3);
++		}
++	}
++	fclose(out);
++
++	fprintf(stderr, "replayed %zu samples in %.1f s\n", count, (os_monotonic_get_ns() - start_ns) / 1e9);
++
++	for (auto &d : devices) {
++		m_relation_history_destroy(&d->history);
++	}
++	return 0;
++}
+diff --git a/tests/ct_salvage.py b/tests/ct_salvage.py
+new file mode 100644
+index 000000000..0bae582c5
+--- /dev/null
++++ b/tests/ct_salvage.py
+@@ -0,0 +1,121 @@
++#!/usr/bin/env python3
++# Copyright 2026, Wintch
++# SPDX-License-Identifier: BSL-1.0
++"""Copy the intact records of a constellation recording into a new file.
++
++The recorder used to be written to by one thread per camera without a lock, so records are
++interleaved in places. DatasetReader stops silently at the first bad one. This keeps every record
++that passes a content check and resynchronises after each bad region.
++
++usage: ct_salvage.py <in.bin> <out.bin>
++"""
++import math
++import struct
++import sys
++
++CALIBRATION = 8 + 9 * 8 + 14 * 8 + 1
++MAGIC_AND_COUNT = 8
++
++
++def pose_ok(d, p):
++    v = struct.unpack_from('<7f', d, p)
++    if not all(math.isfinite(x) for x in v) or any(abs(x) > 1000 for x in v[:3]):
++        return False
++    return abs(sum(x * x for x in v[3:]) - 1) < 0.02
++
++
++def sample(d, o, last_ts):
++    """End offset and timestamp of the sample record at o, or None."""
++    if d[o] != 1:
++        return None
++    _, ts, nb = struct.unpack_from('<QQI', d, o + 1)
++    if not 1 <= nb <= 250 or (last_ts and abs(ts - last_ts) > 2e9):
++        return None
++    p = o + 21
++    for _ in range(nb):
++        dev, led = d[p + 4], d[p + 5]
++        x, y = struct.unpack_from('<2f', d, p + 6)
++        bright, = struct.unpack_from('<f', d, p + 46)
++        if dev not in (0, 1, 255) or (led > 31 and led != 255):
++            return None
++        if not (0 <= x <= 2000 and 0 <= y <= 2000 and 0 <= bright <= 1.01):
++            return None
++        p += 50
++
++    def optional_pose(p):
++        if d[p] == 0:
++            return p + 1
++        return p + 29 if d[p] == 1 and pose_ok(d, p + 1) else None
++
++    p = optional_pose(p)
++    if p is None:
++        return None
++    nd, = struct.unpack_from('<I', d, p)
++    p += 4
++    if nd > 2:
++        return None
++    for i in range(nd):
++        if d[p] != i:
++            return None
++        p = optional_pose(p + 1)
++        p = None if p is None else optional_pose(p)
++        if p is None:
++            return None
++    mosaic, camera = struct.unpack_from('<II', d, p)
++    p += 8
++    if mosaic != 0 or camera > 3 or p > len(d):
++        return None
++    return p, ts
++
++
++def device(d, o):
++    """End offset of the device record at o, or None."""
++    if d[o] != 2 or d[o + 1] > 1:
++        return None
++    n, = struct.unpack_from('<I', d, o + 2)
++    if n != 32:
++        return None
++    for i in range(n):
++        p = o + 6 + 33 * i
++        x, y, z, nx, ny, nz = struct.unpack_from('<6f', d, p)
++        if not (max(abs(x), abs(y), abs(z)) < 0.5 and abs(nx * nx + ny * ny + nz * nz - 1) < 0.05):
++            return None
++    return o + 6 + 33 * n
++
++
++def main():
++    d = open(sys.argv[1], 'rb').read()
++    cameras, = struct.unpack_from('<I', d, MAGIC_AND_COUNT)
++    header = MAGIC_AND_COUNT + 4 + cameras * CALIBRATION
++    o, last_ts, skipped, regions, in_bad = header, 0, 0, 0, False
++    devices, samples = {}, []
++    while o < len(d):
++        try:
++            s = sample(d, o, last_ts)
++            e = None if s else device(d, o)
++        except (IndexError, struct.error):
++            s = e = None
++        if s:
++            samples.append(d[o:s[0]])
++            o, last_ts = s
++        elif e:
++            devices.setdefault(d[o + 1], d[o:e])
++            o = e
++        else:
++            regions += not in_bad
++            in_bad = True
++            skipped += 1
++            o += 1
++            continue
++        in_bad = False
++    with open(sys.argv[2], 'wb') as f:
++        f.write(d[:header])
++        for k in sorted(devices):
++            f.write(devices[k])
++        f.writelines(samples)
++    print(f'{len(samples)} samples, {len(devices)} devices kept; {skipped} of {len(d)} bytes '
++          f'({100 * skipped / len(d):.1f} %) dropped in {regions} bad regions')
++
++
++if __name__ == '__main__':
++    main()

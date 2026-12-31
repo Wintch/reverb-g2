@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 17:07:51 -0300
+Subject: [PATCH] d/wmr: Take the solve's reprojection error as the RMS it
+ already is
+
+The tracker delivers reprojection_error as the RMS in pixels. The tilt
+recovery divided it by the blob count and took a square root again, so
+its 1.5 px limit let through solves of more than 10 px.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c | 3 ++-
+ tests/ct_replay.cpp                       | 2 +-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index aa2afd297..cda153501 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -2245,7 +2245,8 @@ recover_tilt(struct wmr_controller_base *wcb,
+ 	struct xrt_quat solve_rot;
+ 	math_quat_rotate(&sample->pose.orientation, &wmr_constellation_rx180_bridge, &solve_rot);
+ 	uint32_t matched = sample->metrics.matched_blob_count;
+-	float rms_px = matched > 0 ? (float)sqrt(sample->metrics.reprojection_error / matched) : INFINITY;
++	// Already the RMS in pixels, see Camera::pushPose.
++	float rms_px = matched > 0 ? (float)sample->metrics.reprojection_error : INFINITY;
+ 
+ 	os_mutex_lock(&wcb->data_lock);
+ 	struct xrt_quat at_frame = wcb->fusion.rot;
+diff --git a/tests/ct_replay.cpp b/tests/ct_replay.cpp
+index 772ad6a5e..da22907a8 100644
+--- a/tests/ct_replay.cpp
++++ b/tests/ct_replay.cpp
+@@ -162,7 +162,7 @@ push_sample(t_constellation_tracker_device *tcd, t_constellation_tracker_sample
+ 		float dot = std::clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1.f, 1.f);
+ 		if (std::acos(dot) * 180.f / (float)M_PI > DRIVER_GRAVITY_GATE_DEG) {
+ 			uint32_t matched = s->metrics.matched_blob_count;
+-			float rms = matched > 0 ? (float)std::sqrt(s->metrics.reprojection_error / matched) : INFINITY;
++			float rms = matched > 0 ? (float)s->metrics.reprojection_error : INFINITY;
+ 			xrt_quat correction;
+ 			if (d->options->recovery &&
+ 			    wmr_tilt_recovery_rejected(&d->recovery_state, s->timestamp_ns, ref, &s->pose.orientation,

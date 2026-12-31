@@ -1,0 +1,748 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 02:44:25 -0300
+Subject: [PATCH] d/wmr: Recover a Bluetooth controller whose HID node goes
+ away
+
+Sleep, going out of range or a battery change removes the hidraw node. The open
+handle never works again, and after ten read errors the read thread exited for
+the rest of the session while the device still looked tracked.
+
+The read thread now closes the dead handle, marks the device disconnected (no
+pose flags, inactive and zeroed inputs, no battery), and looks for the node with
+the same Bluetooth address once a second. After reopening it resends the status
+and IMU enable commands, and reports the controller as connected again only when
+a status packet arrives. The loop stops within 50 ms plus the open when the
+device is destroyed. One warning per outage.
+
+Also fixes the read loop, which only held the thread helper lock on its first
+iteration and unlocked it unheld after that.
+
+Tested against a fake HID device only, including under ASan and TSan. Not tried
+on hardware: in particular whether the two enable commands are enough after a
+controller power cycle.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_bt_controller.c   | 189 +++++++++++++++++++++-
+ src/xrt/drivers/wmr/wmr_bt_controller.h   |  47 ++++++
+ src/xrt/drivers/wmr/wmr_controller_base.c |  33 ++++
+ src/xrt/drivers/wmr/wmr_controller_base.h |  16 ++
+ src/xrt/drivers/wmr/wmr_controller_hp.c   |   7 +-
+ src/xrt/drivers/wmr/wmr_controller_og.c   |   5 +
+ src/xrt/drivers/wmr/wmr_prober.c          |  30 +++-
+ tests/tests_wmr_bt.cpp                    | 172 ++++++++++++++++++++
+ 8 files changed, 489 insertions(+), 10 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_bt_controller.c b/src/xrt/drivers/wmr/wmr_bt_controller.c
+index e333ae704..71d9ece9a 100644
+--- a/src/xrt/drivers/wmr/wmr_bt_controller.c
++++ b/src/xrt/drivers/wmr/wmr_bt_controller.c
+@@ -24,6 +24,11 @@
+ #include <string.h>
+ #include <assert.h>
+ #include <errno.h>
++#ifdef XRT_OS_LINUX
++#include <dirent.h>
++#include <limits.h>
++#include <strings.h>
++#endif
+ 
+ #define WMR_TRACE(c, ...) U_LOG_IFL_T(c->log_level, __VA_ARGS__)
+ #define WMR_DEBUG(c, ...) U_LOG_IFL_D(c->log_level, __VA_ARGS__)
+@@ -37,6 +42,80 @@ wmr_bt_connection(struct wmr_controller_connection *p)
+ 	return (struct wmr_bt_connection *)p;
+ }
+ 
++//! How often a lost controller is looked for.
++#define WMR_BT_REOPEN_INTERVAL_NS ((uint64_t)U_TIME_1S_IN_NS)
++//! How often the enable commands are resent to a reopened controller that stays silent.
++#define WMR_BT_ENABLE_INTERVAL_NS ((uint64_t)2 * U_TIME_1S_IN_NS)
++
++static bool
++send_bytes(struct wmr_controller_connection *wcc, const uint8_t *buffer, uint32_t buf_size);
++
++//! Turn on status reports and IMU, the same commands as at controller creation.
++static void
++send_enable(struct wmr_bt_connection *conn)
++{
++	const uint8_t status_enable_cmd[64] = {0x06, 0x03, 0x01, 0x00, 0x02};
++	send_bytes(&conn->base, status_enable_cmd, sizeof(status_enable_cmd));
++	const uint8_t imu_on_cmd[64] = {0x06, 0x03, 0x02, 0xe1, 0x02};
++	send_bytes(&conn->base, imu_on_cmd, sizeof(imu_on_cmd));
++
++	conn->last_enable_ns = os_monotonic_get_ns();
++}
++
++static void
++close_lost_controller(struct wmr_bt_connection *conn)
++{
++	os_mutex_lock(&conn->hid_lock);
++	os_hid_destroy(conn->controller_hid);
++	conn->controller_hid = NULL;
++	os_mutex_unlock(&conn->hid_lock);
++
++	wmr_controller_base_set_connected(conn->base.wcb, false);
++
++	// A node that opens and fails again is the same outage, do not log it twice.
++	if (!conn->lost) {
++		conn->lost = true;
++		conn->open_failure_logged = false;
++		WMR_WARN(conn, "%s: lost the Bluetooth device (asleep, out of range or battery?), looking for it",
++		         conn->base.wcb->base.str);
++	}
++}
++
++//! One rate limited attempt at finding a lost controller.
++static void
++try_reopen(struct wmr_bt_connection *conn)
++{
++	// Sleep in slices so destruction is not delayed.
++	int64_t deadline_ns = os_monotonic_get_ns() + WMR_BT_REOPEN_INTERVAL_NS;
++	while (os_monotonic_get_ns() < deadline_ns) {
++		os_thread_helper_lock(&conn->controller_thread);
++		bool running = os_thread_helper_is_running_locked(&conn->controller_thread);
++		os_thread_helper_unlock(&conn->controller_thread);
++		if (!running) {
++			return;
++		}
++		os_nanosleep(U_TIME_1MS_IN_NS * 50);
++	}
++
++	struct os_hid_device *hid = NULL;
++	int ret = conn->reopen(conn->vid, conn->pid, conn->address, &hid);
++	if (ret != 0) {
++		if (ret != -ENOENT && !conn->open_failure_logged) {
++			conn->open_failure_logged = true;
++			WMR_WARN(conn, "%s: found the device but could not open it: %s", conn->base.wcb->base.str,
++			         strerror(-ret));
++		}
++		return;
++	}
++
++	os_mutex_lock(&conn->hid_lock);
++	conn->controller_hid = hid;
++	os_mutex_unlock(&conn->hid_lock);
++
++	conn->consecutive_read_errors = 0;
++	send_enable(conn);
++}
++
+ static bool
+ read_packets(struct wmr_bt_connection *conn)
+ {
+@@ -60,9 +139,14 @@ read_packets(struct wmr_bt_connection *conn)
+ 		 * leaving a mute controller. Only give up after several in a row. */
+ 		conn->consecutive_read_errors++;
+ 		if (conn->consecutive_read_errors >= 10) {
+-			WMR_ERROR(conn, "WMR Controller (Bluetooth): %d consecutive read errors, giving up",
+-			          conn->consecutive_read_errors);
+-			return false;
++			if (conn->reopen == NULL || conn->address[0] == '\0') {
++				WMR_ERROR(conn, "WMR Controller (Bluetooth): %d consecutive read errors, giving up",
++				          conn->consecutive_read_errors);
++				wmr_controller_base_set_connected(conn->base.wcb, false);
++				return false;
++			}
++			close_lost_controller(conn);
++			return true;
+ 		}
+ 		WMR_DEBUG(conn, "WMR Controller (Bluetooth): Error reading from device (%d in a row)",
+ 		          conn->consecutive_read_errors);
+@@ -80,6 +164,13 @@ read_packets(struct wmr_bt_connection *conn)
+ 	struct wmr_controller_connection *wcc = (struct wmr_controller_connection *)conn;
+ 	wmr_controller_connection_receive_bytes(wcc, now_ns, buffer, size);
+ 
++	// Back only once it streams again, opening the node is not enough.
++	if (conn->lost && buffer[0] == WMR_MOTION_CONTROLLER_STATUS_MSG) {
++		conn->lost = false;
++		wmr_controller_base_set_connected(conn->base.wcb, true);
++		WMR_INFO(conn, "%s: Bluetooth device is back", conn->base.wcb->base.str);
++	}
++
+ 	// A controller on the host adapter is not in wmr_hmd.c's tunnelled controller table, so
+ 	// wmr_hmd_send_controller_keepalives never reaches it: WMR_CONTROLLER_LED_INTENSITY was a
+ 	// silent no-op for every controller created through this file. Drive the LED pulse train
+@@ -99,7 +190,7 @@ send_bytes(struct wmr_controller_connection *wcc, const uint8_t *buffer, uint32_
+ 	struct wmr_bt_connection *conn = (struct wmr_bt_connection *)(wcc);
+ 
+ 	os_mutex_lock(&conn->hid_lock);
+-	int ret = os_hid_write(conn->controller_hid, buffer, buf_size);
++	int ret = conn->controller_hid != NULL ? os_hid_write(conn->controller_hid, buffer, buf_size) : -1;
+ 	os_mutex_unlock(&conn->hid_lock);
+ 
+ 	return ret != -1 && (uint32_t)(ret) == buf_size;
+@@ -114,7 +205,7 @@ read_sync(struct wmr_controller_connection *wcc, uint8_t *buffer, uint32_t buf_s
+ 	struct wmr_bt_connection *conn = (struct wmr_bt_connection *)(wcc);
+ 
+ 	os_mutex_lock(&conn->hid_lock);
+-	int res = os_hid_read(conn->controller_hid, buffer, buf_size, timeout_ms);
++	int res = conn->controller_hid != NULL ? os_hid_read(conn->controller_hid, buffer, buf_size, timeout_ms) : -1;
+ 	os_mutex_unlock(&conn->hid_lock);
+ 
+ 	return res;
+@@ -131,11 +222,23 @@ wmr_bt_connection_run_thread(void *ptr)
+ 	while (os_thread_helper_is_running_locked(&conn->controller_thread)) {
+ 		os_thread_helper_unlock(&conn->controller_thread);
+ 
+-		// Does not block.
+-		if (!read_packets(conn)) {
++		bool keep_going = true;
++		if (conn->controller_hid == NULL) {
++			try_reopen(conn);
++		} else {
++			keep_going = read_packets(conn);
++			if (conn->lost && conn->controller_hid != NULL &&
++			    (uint64_t)os_monotonic_get_ns() - conn->last_enable_ns > WMR_BT_ENABLE_INTERVAL_NS) {
++				send_enable(conn);
++			}
++		}
++
++		os_thread_helper_lock(&conn->controller_thread);
++		if (!keep_going) {
+ 			break;
+ 		}
+ 	}
++	os_thread_helper_unlock(&conn->controller_thread);
+ 
+ 	WMR_DEBUG(conn, "WMR Controller (Bluetooth): Exiting reading thread.");
+ 
+@@ -168,11 +271,79 @@ wmr_bt_connection_destroy(struct wmr_controller_connection *base)
+  *
+  */
+ 
++#ifdef XRT_OS_LINUX
++bool
++wmr_bt_find_hidraw(const char *sysfs_dir,
++                   uint16_t vid,
++                   uint16_t pid,
++                   const char *address,
++                   char *out_path,
++                   size_t out_path_len)
++{
++	// Format used by the HID core in uevent, bus 5 is Bluetooth.
++	char want_id[64];
++	snprintf(want_id, sizeof(want_id), "HID_ID=0005:%08X:%08X\n", vid, pid);
++
++	DIR *dir = opendir(sysfs_dir);
++	if (dir == NULL) {
++		return false;
++	}
++
++	bool found = false;
++	struct dirent *ent = NULL;
++	while (!found && (ent = readdir(dir)) != NULL) {
++		if (strncmp(ent->d_name, "hidraw", 6) != 0) {
++			continue;
++		}
++
++		char uevent[PATH_MAX];
++		snprintf(uevent, sizeof(uevent), "%s/%s/device/uevent", sysfs_dir, ent->d_name);
++		FILE *f = fopen(uevent, "r");
++		if (f == NULL) {
++			continue;
++		}
++
++		bool id_match = false;
++		bool address_match = false;
++		char line[256];
++		while (fgets(line, sizeof(line), f) != NULL) {
++			id_match = id_match || strcmp(line, want_id) == 0;
++			if (strncmp(line, "HID_UNIQ=", 9) == 0) {
++				line[strcspn(line, "\n")] = '\0';
++				address_match = strcasecmp(line + 9, address) == 0;
++			}
++		}
++		fclose(f);
++
++		if (id_match && address_match) {
++			snprintf(out_path, out_path_len, "/dev/%s", ent->d_name);
++			found = true;
++		}
++	}
++	closedir(dir);
++
++	return found;
++}
++
++int
++wmr_bt_reopen_hidraw(uint16_t vid, uint16_t pid, const char *address, struct os_hid_device **out_hid)
++{
++	char path[PATH_MAX];
++	if (!wmr_bt_find_hidraw("/sys/class/hidraw", vid, pid, address, path, sizeof(path))) {
++		return -ENOENT;
++	}
++
++	return os_hid_open_hidraw(path, out_hid);
++}
++#endif
++
+ struct xrt_device *
+ wmr_bt_controller_create(struct os_hid_device *controller_hid,
+                          enum xrt_device_type controller_type,
+                          uint16_t vid,
+                          uint16_t pid,
++                         const char *address,
++                         wmr_bt_reopen_func reopen,
+                          enum u_logging_level log_level)
+ {
+ 	DRV_TRACE_MARKER();
+@@ -181,6 +352,10 @@ wmr_bt_controller_create(struct os_hid_device *controller_hid,
+ 
+ 	conn->log_level = log_level;
+ 	conn->controller_hid = controller_hid;
++	conn->vid = vid;
++	conn->pid = pid;
++	conn->reopen = reopen;
++	snprintf(conn->address, sizeof(conn->address), "%s", address != NULL ? address : "");
+ 
+ 	conn->base.send_bytes = send_bytes;
+ 	conn->base.read_sync = read_sync;
+diff --git a/src/xrt/drivers/wmr/wmr_bt_controller.h b/src/xrt/drivers/wmr/wmr_bt_controller.h
+index 95e985df3..348e62ada 100644
+--- a/src/xrt/drivers/wmr/wmr_bt_controller.h
++++ b/src/xrt/drivers/wmr/wmr_bt_controller.h
+@@ -10,6 +10,7 @@
+  */
+ #pragma once
+ 
++#include "os/os_hid.h"
+ #include "os/os_threading.h"
+ #include "util/u_logging.h"
+ 
+@@ -20,6 +21,16 @@ extern "C" {
+ #endif
+ 
+ 
++/*!
++ * Opens the HID interface of the Bluetooth controller with the given address again.
++ *
++ * @return 0 on success, -ENOENT while it is not there, another negative errno if it
++ *         is there but could not be opened.
++ *
++ * @ingroup drv_wmr
++ */
++typedef int (*wmr_bt_reopen_func)(uint16_t vid, uint16_t pid, const char *address, struct os_hid_device **out_hid);
++
+ /*!
+  * A connection to a Bluetooth connected WMR Controller device
+  *
+@@ -32,11 +43,26 @@ struct wmr_bt_connection
+ 
+ 	enum u_logging_level log_level;
+ 
++	//! NULL while the controller is lost. Only the read thread replaces it, under
++	//! @ref hid_lock; every other thread needs the lock to use it.
+ 	struct os_hid_device *controller_hid;
+ 	struct os_thread_helper controller_thread;
+ 
+ 	struct os_mutex hid_lock;
+ 
++	//! Identity and method used to find the controller again, @p reopen may be NULL.
++	uint16_t vid;
++	uint16_t pid;
++	char address[24];
++	wmr_bt_reopen_func reopen;
++
++	//! @name Owned by the read thread.
++	//! @{
++	bool lost;
++	bool open_failure_logged;
++	uint64_t last_enable_ns;
++	//! @}
++
+ 	//! Transient-read-error streak; the read thread only gives up after several in a row.
+ 	int consecutive_read_errors;
+ };
+@@ -46,8 +72,29 @@ wmr_bt_controller_create(struct os_hid_device *controller_hid,
+                          enum xrt_device_type controller_type,
+                          uint16_t vid,
+                          uint16_t pid,
++                         const char *address,
++                         wmr_bt_reopen_func reopen,
+                          enum u_logging_level log_level);
+ 
++#ifdef XRT_OS_LINUX
++/*!
++ * Looks in @p sysfs_dir (normally /sys/class/hidraw) for the hidraw node of the
++ * Bluetooth device with this identity, both G2 controllers share VID and PID so the
++ * address is what tells them apart.
++ */
++bool
++wmr_bt_find_hidraw(const char *sysfs_dir,
++                   uint16_t vid,
++                   uint16_t pid,
++                   const char *address,
++                   char *out_path,
++                   size_t out_path_len);
++
++//! The @ref wmr_bt_reopen_func for hidraw.
++int
++wmr_bt_reopen_hidraw(uint16_t vid, uint16_t pid, const char *address, struct os_hid_device **out_hid);
++#endif
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 59b56fe42..1aba38681 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -1124,6 +1124,11 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	struct xrt_quat fusion_orientation;
+ 	int64_t fusion_timestamp_ns;
+ 	os_mutex_lock(&wcb->data_lock);
++	if (wcb->disconnected) {
++		os_mutex_unlock(&wcb->data_lock);
++		U_ZERO(out_relation);
++		return XRT_SUCCESS;
++	}
+ 	fusion_orientation = wcb->fusion.rot;
+ 	fusion_timestamp_ns = wcb->last_imu_timestamp_ns;
+ 	relation.pose.orientation = fusion_orientation;
+@@ -1287,6 +1292,34 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	return XRT_SUCCESS;
+ }
+ 
++void
++wmr_controller_base_set_connected(struct wmr_controller_base *wcb, bool connected)
++{
++	os_mutex_lock(&wcb->data_lock);
++	wcb->disconnected = !connected;
++	if (!connected) {
++		// Do not integrate the whole outage as one step when samples come back.
++		wcb->fusion.state = M_IMU_3DOF_STATE_START;
++		U_ZERO(&wcb->last_angular_velocity);
++	}
++	os_mutex_unlock(&wcb->data_lock);
++}
++
++bool
++wmr_controller_base_update_active_locked(struct wmr_controller_base *wcb)
++{
++	bool connected = !wcb->disconnected;
++
++	for (uint32_t i = 0; i < wcb->base.input_count; i++) {
++		wcb->base.inputs[i].active = connected;
++		if (!connected) {
++			U_ZERO(&wcb->base.inputs[i].value);
++		}
++	}
++
++	return connected;
++}
++
+ void
+ wmr_controller_base_deinit(struct wmr_controller_base *wcb)
+ {
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index 0e2198ce0..88e3ca48e 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -124,6 +124,9 @@ struct wmr_controller_base
+ 	/* firmware configuration block */
+ 	struct wmr_controller_config config;
+ 
++	//! The connection lost the controller, protected by @ref data_lock.
++	bool disconnected;
++
+ 	//! Time of last IMU sample, in CPU time.
+ 	uint64_t last_imu_timestamp_ns;
+ 	//! Monotonic time of the last WMR_CONTROLLER_KEEPALIVE_S resend, or 0 before the first one.
+@@ -367,6 +370,19 @@ wmr_controller_base_send_led_pulse_if_due(struct xrt_device *xdev);
+  */
+ xrt_result_t
+ wmr_controller_base_set_output(struct xrt_device *xdev, enum xrt_output_name name, const struct xrt_output_value *value);
++/*!
++ * Called by a connection that can lose and find its controller again. While not
++ * connected the device reports no tracking and no active inputs.
++ */
++void
++wmr_controller_base_set_connected(struct wmr_controller_base *wcb, bool connected);
++
++/*!
++ * For update_inputs, with @ref wmr_controller_base::data_lock held: sets the active
++ * state of all inputs, zeroing them if not connected. Returns the connected state.
++ */
++bool
++wmr_controller_base_update_active_locked(struct wmr_controller_base *wcb);
+ 
+ static inline void
+ wmr_controller_connection_receive_bytes(struct wmr_controller_connection *wcc,
+diff --git a/src/xrt/drivers/wmr/wmr_controller_hp.c b/src/xrt/drivers/wmr/wmr_controller_hp.c
+index 8fa459312..e21b728e0 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_hp.c
++++ b/src/xrt/drivers/wmr/wmr_controller_hp.c
+@@ -607,6 +607,11 @@ wmr_controller_hp_update_inputs(struct xrt_device *xdev)
+ 
+ 	os_mutex_lock(&wcb->data_lock);
+ 
++	if (!wmr_controller_base_update_active_locked(wcb)) {
++		os_mutex_unlock(&wcb->data_lock);
++		return XRT_SUCCESS;
++	}
++
+ 	struct xrt_input *xrt_inputs = xdev->inputs;
+ 	struct wmr_controller_hp_input *cur_inputs = &ctrl->last_inputs;
+ 
+@@ -639,7 +644,7 @@ wmr_controller_hp_get_battery_status(struct xrt_device *xdev, bool *out_present,
+ 	struct wmr_controller_base *wcb = (struct wmr_controller_base *)(xdev);
+ 
+ 	os_mutex_lock(&wcb->data_lock);
+-	bool have_sample = ctrl->has_battery_sample;
++	bool have_sample = ctrl->has_battery_sample && !wcb->disconnected;
+ 	uint8_t raw = ctrl->last_inputs.battery;
+ 	os_mutex_unlock(&wcb->data_lock);
+ 
+diff --git a/src/xrt/drivers/wmr/wmr_controller_og.c b/src/xrt/drivers/wmr/wmr_controller_og.c
+index af1f9a2be..48c0923b8 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_og.c
++++ b/src/xrt/drivers/wmr/wmr_controller_og.c
+@@ -376,6 +376,11 @@ wmr_controller_og_update_inputs(struct xrt_device *xdev)
+ 
+ 	os_mutex_lock(&wcb->data_lock);
+ 
++	if (!wmr_controller_base_update_active_locked(wcb)) {
++		os_mutex_unlock(&wcb->data_lock);
++		return XRT_SUCCESS;
++	}
++
+ 	struct xrt_input *xrt_inputs = xdev->inputs;
+ 	struct wmr_controller_og_input *cur_inputs = &ctrl->last_inputs;
+ 
+diff --git a/src/xrt/drivers/wmr/wmr_prober.c b/src/xrt/drivers/wmr/wmr_prober.c
+index fbf32bf1b..2e866e799 100644
+--- a/src/xrt/drivers/wmr/wmr_prober.c
++++ b/src/xrt/drivers/wmr/wmr_prober.c
+@@ -24,6 +24,7 @@
+ #include "wmr_interface.h"
+ #include "wmr_hmd.h"
+ #include "wmr_bt_controller.h"
++#include <string.h>
+ #include "wmr_common.h"
+ 
+ #include <stdio.h>
+@@ -458,9 +459,34 @@ wmr_create_bt_controller(struct xrt_prober *xp,
+ 		return XRT_ERROR_DEVICE_CREATION_FAILED;
+ 	}
+ 
++	// The Bluetooth address, to find this controller again if it drops.
++	char address[24] = {0};
++	ret = xrt_prober_get_string_descriptor( //
++	    xp,                                 //
++	    xpdev,                              //
++	    XRT_PROBER_STRING_SERIAL_NUMBER,    //
++	    (uint8_t *)address,                 //
++	    sizeof(address));                   //
++	if (ret <= 0 || strcmp(address, "00:00:00:00:00:00") == 0) {
++		U_LOG_IFL_W(log_level, "No Bluetooth address, the controller will not be reconnected if it drops");
++		address[0] = '\0';
++	}
++
++#ifdef XRT_OS_LINUX
++	wmr_bt_reopen_func reopen = wmr_bt_reopen_hidraw;
++#else
++	wmr_bt_reopen_func reopen = NULL;
++#endif
++
+ 	// Takes ownership of the hid_controller, even on failure
+-	struct xrt_device *xdev =
+-	    wmr_bt_controller_create(hid_controller, controller_type, xpdev->vendor_id, xpdev->product_id, log_level);
++	struct xrt_device *xdev = wmr_bt_controller_create( //
++	    hid_controller,                                 //
++	    controller_type,                                //
++	    xpdev->vendor_id,                               //
++	    xpdev->product_id,                              //
++	    address,                                        //
++	    reopen,                                         //
++	    log_level);                                     //
+ 	if (xdev == NULL) {
+ 		U_LOG_IFL_E(log_level, "Failed to create WMR controller (Bluetooth)");
+ 		return XRT_ERROR_DEVICE_CREATION_FAILED;
+diff --git a/tests/tests_wmr_bt.cpp b/tests/tests_wmr_bt.cpp
+index 73ec7ecdf..0b66bb214 100644
+--- a/tests/tests_wmr_bt.cpp
++++ b/tests/tests_wmr_bt.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "wmr_fake_hid.hpp"
+ 
++#include "os/os_time.h"
+ #include "xrt/xrt_device.h"
+ #include "xrt/xrt_prober.h"
+ 
+@@ -63,3 +64,174 @@ TEST_CASE("wmr_bt: a controller that does not answer fails on its own")
+ 	CHECK(xdev == NULL);
+ 	CHECK(ctrl.open_handles == 0);
+ }
++
++
++//! The controller that @ref fake_reopen finds.
++static FakeController *g_reopen_ctrl = NULL;
++static std::atomic<int> g_reopen_calls{0};
++
++static int
++fake_reopen(uint16_t, uint16_t, const char *, struct os_hid_device **out_hid)
++{
++	g_reopen_calls++;
++	if (g_reopen_ctrl->gone) {
++		return -ENOENT;
++	}
++	*out_hid = fake_hid_open(*g_reopen_ctrl);
++	return 0;
++}
++
++static struct xrt_device *
++create_controller(FakeController &ctrl)
++{
++	FakeConfigDir config;
++	g_reopen_ctrl = &ctrl;
++	g_reopen_calls = 0;
++
++	return wmr_bt_controller_create(fake_hid_open(ctrl), XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER, MICROSOFT_VID,
++	                                REVERB_G2_CONTROLLER_PID, "00:11:22:33:44:55", fake_reopen,
++	                                U_LOGGING_WARN);
++}
++
++static bool
++is_tracked(struct xrt_device *xdev)
++{
++	struct xrt_space_relation rel = {};
++	xrt_device_get_tracked_pose(xdev, XRT_INPUT_G2_CONTROLLER_GRIP_POSE, os_monotonic_get_ns(), &rel);
++	return (rel.relation_flags & XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT) != 0;
++}
++
++static struct xrt_input *
++menu_input(struct xrt_device *xdev)
++{
++	for (size_t i = 0; i < xdev->input_count; i++) {
++		if (xdev->inputs[i].name == XRT_INPUT_G2_CONTROLLER_MENU_CLICK) {
++			return &xdev->inputs[i];
++		}
++	}
++	return NULL;
++}
++
++template <typename F>
++static bool
++wait_for(F condition, int timeout_ms = 5000)
++{
++	for (int i = 0; i < timeout_ms / 10; i++) {
++		if (condition()) {
++			return true;
++		}
++		std::this_thread::sleep_for(std::chrono::milliseconds(10));
++	}
++	return condition();
++}
++
++TEST_CASE("wmr_bt: read errors are followed by recovery")
++{
++	FakeController ctrl;
++	struct xrt_device *xdev = create_controller(ctrl);
++	REQUIRE(xdev != NULL);
++	REQUIRE(wait_for([&] { return ctrl.packets_read > 2; }));
++
++	// An application polling the device all along.
++	std::atomic<bool> stop{false};
++	std::thread app([&] {
++		while (!stop) {
++			xrt_device_update_inputs(xdev);
++			is_tracked(xdev);
++			std::this_thread::sleep_for(std::chrono::milliseconds(2));
++		}
++	});
++	std::this_thread::sleep_for(std::chrono::milliseconds(50));
++	stop = true;
++	app.join();
++	xrt_device_update_inputs(xdev);
++	CHECK(menu_input(xdev)->active);
++	CHECK(menu_input(xdev)->value.boolean);
++	CHECK(is_tracked(xdev));
++
++	ctrl.gone = true;
++	REQUIRE(wait_for([&] { return ctrl.open_handles == 0; }));
++	CHECK(wait_for([&] { return !is_tracked(xdev); }));
++	xrt_device_update_inputs(xdev);
++	CHECK_FALSE(menu_input(xdev)->active);
++	CHECK_FALSE(menu_input(xdev)->value.boolean);
++
++	// Looked for at a bounded rate.
++	g_reopen_calls = 0;
++	std::this_thread::sleep_for(std::chrono::milliseconds(2500));
++	CHECK(g_reopen_calls >= 1);
++	CHECK(g_reopen_calls <= 3);
++
++	size_t writes_before = ctrl.written().size();
++	ctrl.gone = false;
++	CHECK(wait_for([&] { return is_tracked(xdev); }));
++	xrt_device_update_inputs(xdev);
++	CHECK(menu_input(xdev)->active);
++	CHECK(ctrl.written().size() >= writes_before + 2);
++	CHECK(ctrl.open_handles == 1);
++
++	xrt_device_destroy(&xdev);
++	CHECK(ctrl.open_handles == 0);
++}
++
++TEST_CASE("wmr_bt: a reopened but silent controller is not reported as connected")
++{
++	FakeController ctrl;
++	struct xrt_device *xdev = create_controller(ctrl);
++	REQUIRE(xdev != NULL);
++
++	ctrl.streaming = false;
++	ctrl.gone = true;
++	REQUIRE(wait_for([&] { return ctrl.open_handles == 0; }));
++	ctrl.gone = false;
++	REQUIRE(wait_for([&] { return ctrl.open_handles == 1; }));
++	CHECK_FALSE(is_tracked(xdev));
++
++	ctrl.streaming = true;
++	CHECK(wait_for([&] { return is_tracked(xdev); }));
++
++	xrt_device_destroy(&xdev);
++	CHECK(ctrl.open_handles == 0);
++}
++
++TEST_CASE("wmr_bt: teardown during recovery")
++{
++	// Destroy while the errors are counted, just after the close, and while waiting to reopen.
++	for (int delay_ms : {0, 300, 950, 1100, 1500, 2050}) {
++		FakeController ctrl;
++		struct xrt_device *xdev = create_controller(ctrl);
++		REQUIRE(xdev != NULL);
++
++		ctrl.gone = true;
++		std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
++
++		auto start = std::chrono::steady_clock::now();
++		xrt_device_destroy(&xdev);
++		CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(700));
++		CHECK(ctrl.open_handles == 0);
++	}
++}
++
++TEST_CASE("wmr_bt: the hidraw node is matched by Bluetooth address")
++{
++	FakeConfigDir config;
++	const std::string &dir = config.path;
++	auto add = [&](const char *node, const char *uevent) {
++		mkdir((dir + "/" + node).c_str(), 0700);
++		mkdir((dir + "/" + node + "/device").c_str(), 0700);
++		FILE *f = fopen((dir + "/" + node + "/device/uevent").c_str(), "w");
++		REQUIRE(f != NULL);
++		fputs(uevent, f);
++		fclose(f);
++	};
++	add("hidraw0", "HID_ID=0003:000003F0:00000580\nHID_UNIQ=\n");
++	add("hidraw3", "HID_ID=0005:0000045E:0000066A\nHID_NAME=left\nHID_UNIQ=aa:bb:cc:00:00:01\n");
++	add("hidraw7", "HID_ID=0005:0000045E:0000066A\nHID_NAME=right\nHID_UNIQ=aa:bb:cc:00:00:02\n");
++
++	char path[64] = {0};
++	CHECK(wmr_bt_find_hidraw(dir.c_str(), 0x045e, 0x066a, "AA:BB:CC:00:00:02", path, sizeof(path)));
++	CHECK(std::string(path) == "/dev/hidraw7");
++	CHECK(wmr_bt_find_hidraw(dir.c_str(), 0x045e, 0x066a, "AA:BB:CC:00:00:01", path, sizeof(path)));
++	CHECK(std::string(path) == "/dev/hidraw3");
++	CHECK_FALSE(wmr_bt_find_hidraw(dir.c_str(), 0x045e, 0x066a, "AA:BB:CC:00:00:03", path, sizeof(path)));
++}

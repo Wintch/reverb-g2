@@ -1,0 +1,271 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Marcin=20Zaj=C4=85c?= <marcin@pingpongcat.com>
+Date: Fri, 20 Nov 2026 21:19:54 +0100
+Subject: [PATCH] d/wmr: WMR_CONTROLLER_IMU_BRIDGE_MS: carry the controller
+ through constellation gaps with its IMU
+
+Past the newest solve, report the newest filtered position plus velocity times dt
+plus the double integral of the controller's world-frame linear acceleration
+(minus a causal mean, WMR_CONTROLLER_IMU_BIAS_S), for at most
+WMR_CONTROLLER_IMU_BRIDGE_MS, then hold. The tracker's prior gets the same
+displacement when WMR_CONTROLLER_PRIOR_VELOCITY is on. Off by default. Needs the
+fusion heading aligned with the tracking world, which
+WMR_CONTROLLER_SOLVE_YAW_CORRECT does.
+
+Ported from patch 0120 of pingpongcat's reverb-g2 fork, whose measurements the
+comments quote. Differences: the displacement held after the bridge ends is kept,
+the IMU ring no longer has those samples a few seconds later; non-finite samples
+are dropped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c | 153 ++++++++++++++++++++++
+ src/xrt/drivers/wmr/wmr_controller_base.h |  29 ++++
+ src/xrt/drivers/wmr/wmr_controller_hp.c   |   1 +
+ 3 files changed, 183 insertions(+)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 6b5de3ea3..2323318d5 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -75,6 +75,21 @@ DEBUG_GET_ONCE_NUM_OPTION(wmr_controller_vel_tau_ms, "WMR_CONTROLLER_VEL_TAU_MS"
+ //! Shift the tracker's prior along the estimated velocity. See
+ //! constellation_tracking_source_get_tracked_pose.
+ DEBUG_GET_ONCE_BOOL_OPTION(wmr_controller_prior_velocity, "WMR_CONTROLLER_PRIOR_VELOCITY", false)
++//! IMU gap bridging. While no new constellation solve has arrived, carry the position on from the
++//! newest solve with its velocity plus the double integral of the controller's world-frame linear
++//! acceleration, for at most this many ms (0 = off), then hold. Offline on a worn 2026-11-20
++//! recording (200 ms horizon, hand >0.4 m/s), error vs constant velocity: p50 2.7 -> 1.7 cm,
++//! p90 9.0 -> 6.1 cm (pingpongcat's measurement, n=26). The world frame of the IMU fusion only
++//! agrees with the tracking world in heading if something aligns it, see
++//! WMR_CONTROLLER_SOLVE_YAW_CORRECT.
++DEBUG_GET_ONCE_NUM_OPTION(wmr_controller_imu_bridge_ms, "WMR_CONTROLLER_IMU_BRIDGE_MS", 0)
++//! Time constant of the causal mean subtracted from the world linear acceleration. The 3DoF
++//! fusion's gravity estimate was ~6 deg off on that recording, i.e. ~1 m/s^2 of fake horizontal
++//! acceleration; 0.5 s absorbed it best of 0 / 0.5 / 1.0 s.
++DEBUG_GET_ONCE_FLOAT_OPTION(wmr_controller_imu_bias_s, "WMR_CONTROLLER_IMU_BIAS_S", 0.5f)
++//! IMU host receive time minus constellation sample time for the same instant. Fitted -8 to -38 ms
++//! on that recording (weakly determined); the bridge is not sensitive to it at this scale.
++DEBUG_GET_ONCE_NUM_OPTION(wmr_controller_imu_time_offset_ms, "WMR_CONTROLLER_IMU_TIME_OFFSET_MS", -15)
+ DEBUG_GET_ONCE_FLOAT_OPTION(wmr_constellation_gravity_gate_deg, "WMR_CONSTELLATION_GRAVITY_GATE_DEG", 14.0f)
+ 
+ //! World-frame absurdity guard for an arriving constellation sample, in metres (reverb-g2 T223).
+@@ -1031,6 +1046,119 @@ wmr_controller_base_set_output(struct xrt_device *xdev, enum xrt_output_name nam
+ 	return sent ? XRT_SUCCESS : XRT_ERROR_OUTPUT_REQUEST_FAILURE;
+ }
+ 
++void
++wmr_controller_base_push_bridge_imu(struct wmr_controller_base *wcb,
++                                    int64_t host_ns,
++                                    const struct xrt_vec3 *accel,
++                                    const struct xrt_quat *fusion_rot)
++{
++	if (debug_get_num_option_wmr_controller_imu_bridge_ms() <= 0) {
++		return;
++	}
++
++	struct xrt_vec3 aw;
++	math_quat_rotate_vec3(fusion_rot, accel, &aw);
++	aw.y -= (float)MATH_GRAVITY_M_S2;
++	// One non-finite sample would stay in the running mean for good.
++	if (!math_vec3_validate(&aw)) {
++		return;
++	}
++
++	const float bias_s = debug_get_float_option_wmr_controller_imu_bias_s();
++
++	os_mutex_lock(&wcb->constellation.output_lock);
++	struct wmr_controller_imu_ring *ring = &wcb->constellation.imu_ring;
++	if (ring->last_ts_ns != 0 && host_ns <= ring->last_ts_ns) {
++		os_mutex_unlock(&wcb->constellation.output_lock);
++		return;
++	}
++	if (ring->last_ts_ns == 0) {
++		ring->bias = aw;
++	} else if (bias_s > 0.0f) {
++		float dt = (float)(host_ns - ring->last_ts_ns) / (float)U_TIME_1S_IN_NS;
++		float k = fminf(dt / bias_s, 1.0f);
++		ring->bias = m_vec3_add(ring->bias, m_vec3_mul_scalar(m_vec3_sub(aw, ring->bias), k));
++	}
++	struct xrt_vec3 lin = bias_s > 0.0f ? m_vec3_sub(aw, ring->bias) : aw;
++	const uint32_t cap = ARRAY_SIZE(ring->ts_ns);
++	ring->ts_ns[ring->head] = host_ns;
++	ring->acc[ring->head] = lin;
++	ring->head = (ring->head + 1) % cap;
++	if (ring->count < cap) {
++		ring->count++;
++	}
++	ring->last_ts_ns = host_ns;
++	os_mutex_unlock(&wcb->constellation.output_lock);
++}
++
++/*!
++ * Displacement from @p from_ns to @p to_ns (constellation clock) for a hand moving at @p v0 at
++ * @p from_ns, with the ring's linear acceleration integrated in between. Caller holds output_lock.
++ */
++static struct xrt_vec3
++imu_bridge_displacement_locked(struct wmr_controller_base *wcb, int64_t from_ns, int64_t to_ns, struct xrt_vec3 v0)
++{
++	struct wmr_controller_imu_ring *ring = &wcb->constellation.imu_ring;
++	const uint32_t cap = ARRAY_SIZE(ring->ts_ns);
++	const int64_t offset_ns = (int64_t)debug_get_num_option_wmr_controller_imu_time_offset_ms() * 1000000;
++
++	struct xrt_vec3 dp = {0};
++	struct xrt_vec3 v = v0;
++	int64_t t = from_ns;
++	uint32_t start = (ring->head + cap - ring->count) % cap;
++	for (uint32_t n = 0; n < ring->count; n++) {
++		uint32_t i = (start + n) % cap;
++		int64_t ts = ring->ts_ns[i] - offset_ns;
++		if (ts <= from_ns) {
++			continue;
++		}
++		if (ts > to_ns) {
++			break;
++		}
++		float dt = (float)(ts - t) / (float)U_TIME_1S_IN_NS;
++		struct xrt_vec3 a = ring->acc[i];
++		dp = m_vec3_add(dp, m_vec3_add(m_vec3_mul_scalar(v, dt), m_vec3_mul_scalar(a, 0.5f * dt * dt)));
++		v = m_vec3_add(v, m_vec3_mul_scalar(a, dt));
++		t = ts;
++	}
++	if (to_ns > t) {
++		float dt = (float)(to_ns - t) / (float)U_TIME_1S_IN_NS;
++		dp = m_vec3_add(dp, m_vec3_mul_scalar(v, dt));
++	}
++	return dp;
++}
++
++/*!
++ * The bridged displacement from the newest solve to @p at_ns, held after
++ * WMR_CONTROLLER_IMU_BRIDGE_MS. The held value is kept, the ring forgets those samples long before
++ * a hold ends. Caller holds output_lock.
++ */
++static struct xrt_vec3
++imu_bridge_carry_locked(struct wmr_controller_base *wcb, int64_t at_ns)
++{
++	int64_t newest_ns = wcb->constellation.output_last_ts_ns;
++	int64_t bridge_ns = (int64_t)debug_get_num_option_wmr_controller_imu_bridge_ms() * U_TIME_1MS_IN_NS;
++	bool held = at_ns >= newest_ns + bridge_ns;
++	if (held && wcb->constellation.bridge_held_for_ns == newest_ns) {
++		return wcb->constellation.bridge_held;
++	}
++
++	int64_t to_ns = held ? newest_ns + bridge_ns : at_ns;
++	struct xrt_vec3 v0 = {0};
++	if (wcb->constellation.output_velocity_valid) {
++		v0 = wcb->constellation.output_velocity;
++	}
++	struct xrt_vec3 d = imu_bridge_displacement_locked(wcb, newest_ns, to_ns, v0);
++
++	// Only keep it once the IMU samples for the whole bridge have arrived.
++	int64_t offset_ns = (int64_t)debug_get_num_option_wmr_controller_imu_time_offset_ms() * 1000000;
++	if (held && wcb->constellation.imu_ring.last_ts_ns - offset_ns >= to_ns) {
++		wcb->constellation.bridge_held_for_ns = newest_ns;
++		wcb->constellation.bridge_held = d;
++	}
++	return d;
++}
++
+ /*!
+  * The position to report at @p at_ns: the newest stored samples, extrapolated at most
+  * WMR_CONTROLLER_POS_HORIZON_MS past the newest one (the history only carries a velocity when that
+@@ -1042,6 +1170,22 @@ output_history_get(struct wmr_controller_base *wcb, int64_t at_ns, struct xrt_sp
+ 	int64_t horizon_ns = (int64_t)debug_get_num_option_wmr_controller_pos_horizon_ms() * U_TIME_1MS_IN_NS;
+ 	int64_t newest_ns = 0;
+ 	struct xrt_space_relation newest;
++
++	if (debug_get_num_option_wmr_controller_imu_bridge_ms() > 0) {
++		// Past the newest solve: carry it on with velocity and IMU instead of the
++		// constant-velocity horizon.
++		os_mutex_lock(&wcb->constellation.output_lock);
++		if (m_relation_history_get_latest(wcb->constellation.output_history, &newest_ns, &newest) &&
++		    newest_ns == wcb->constellation.output_last_ts_ns && at_ns > newest_ns) {
++			*out_relation = newest;
++			out_relation->pose.position =
++			    m_vec3_add(newest.pose.position, imu_bridge_carry_locked(wcb, at_ns));
++			os_mutex_unlock(&wcb->constellation.output_lock);
++			return;
++		}
++		os_mutex_unlock(&wcb->constellation.output_lock);
++	}
++
+ 	if (horizon_ns > 0 &&
+ 	    m_relation_history_get_latest(wcb->constellation.output_history, &newest_ns, &newest) &&
+ 	    at_ns > newest_ns + horizon_ns) {
+@@ -2341,6 +2485,15 @@ constellation_tracking_source_get_tracked_pose(struct t_constellation_tracker_tr
+ 		os_mutex_unlock(&wcb->constellation.output_lock);
+ 		if (valid && newest_ns != 0 && when_ns > newest_ns) {
+ 			int64_t ahead_ns = when_ns - newest_ns;
++			if (debug_get_num_option_wmr_controller_imu_bridge_ms() > 0) {
++				// Same carry-on as the output path, so a reacquisition after a gap is
++				// searched where the IMU says the hand went, not along a straight line.
++				os_mutex_lock(&wcb->constellation.output_lock);
++				struct xrt_vec3 d = imu_bridge_carry_locked(wcb, when_ns);
++				os_mutex_unlock(&wcb->constellation.output_lock);
++				out_relation->pose.position = m_vec3_add(out_relation->pose.position, d);
++				return;
++			}
+ 			const int64_t max_ahead_ns = 100 * (int64_t)U_TIME_1MS_IN_NS;
+ 			if (ahead_ns > max_ahead_ns) {
+ 				ahead_ns = max_ahead_ns;
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index 8fd3724be..1b8c65c8e 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -231,6 +231,24 @@ struct wmr_controller_base
+ 		struct xrt_vec3 output_velocity;
+ 		bool output_velocity_valid;
+ 
++		/*!
++		 * WMR_CONTROLLER_IMU_BRIDGE_MS: world-frame linear acceleration (fusion orientation times
++		 * accel, minus gravity, minus a slow causal mean that absorbs the fusion's tilt error),
++		 * one entry per IMU sample, host-clock stamped, newest last. Guarded by output_lock.
++		 */
++		struct wmr_controller_imu_ring
++		{
++			int64_t ts_ns[512];
++			struct xrt_vec3 acc[512];
++			uint32_t head;  //!< index of the next write
++			uint32_t count; //!< valid entries, at most 512
++			struct xrt_vec3 bias;
++			int64_t last_ts_ns;
++		} imu_ring;
++		//! Displacement held after the bridge ends, for the solve stamped bridge_held_for_ns.
++		struct xrt_vec3 bridge_held;
++		int64_t bridge_held_for_ns;
++
+ 		/*!
+ 		 * Handed to the tracker as this device's prior (@ref
+ 		 * t_constellation_tracker_device_params.tracking_source), so it can throw out pose
+@@ -302,6 +320,17 @@ wmr_controller_base_init(struct wmr_controller_base *wcb,
+ void
+ wmr_controller_base_deinit(struct wmr_controller_base *wcb);
+ 
++/*!
++ * Feed one fused IMU sample to the WMR_CONTROLLER_IMU_BRIDGE_MS ring (no-op while that is off).
++ * Call right after m_imu_3dof_update with the host receive time, with @ref
++ * wmr_controller_base::data_lock held.
++ */
++void
++wmr_controller_base_push_bridge_imu(struct wmr_controller_base *wcb,
++                                    int64_t host_ns,
++                                    const struct xrt_vec3 *accel,
++                                    const struct xrt_quat *fusion_rot);
++
+ /*!
+  * Apply the optional radial thumbstick deadzone (WMR_STICK_DEADZONE, default 0 =
+  * off) to a raw-scaled stick vector, rescaling so full deflection still reaches
+diff --git a/src/xrt/drivers/wmr/wmr_controller_hp.c b/src/xrt/drivers/wmr/wmr_controller_hp.c
+index e21b728e0..03685c907 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_hp.c
++++ b/src/xrt/drivers/wmr/wmr_controller_hp.c
+@@ -592,6 +592,7 @@ handle_input_packet(struct wmr_controller_base *wcb, uint64_t time_ns, uint8_t *
+ 
+ 		wcb->last_imu_timestamp_ns = time_ns;
+ 		wcb->last_angular_velocity = ctrl->last_inputs.imu.gyro;
++		wmr_controller_base_push_bridge_imu(wcb, (int64_t)time_ns, &ctrl->last_inputs.imu.acc, &wcb->fusion.rot);
+ 	}
+ 
+ 	return b;

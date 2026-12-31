@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:05:28 -0300
+Subject: [PATCH] tests: Cover trim settle, trim reset and light filter of the
+ controller exposure
+
+Each of these could be removed without a test noticing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/tests_wmr_ctrl_exposure.cpp | 46 +++++++++++++++++++++++++++++++
+ 1 file changed, 46 insertions(+)
+
+diff --git a/tests/tests_wmr_ctrl_exposure.cpp b/tests/tests_wmr_ctrl_exposure.cpp
+index ff8acc6e1..7fa29539e 100644
+--- a/tests/tests_wmr_ctrl_exposure.cpp
++++ b/tests/tests_wmr_ctrl_exposure.cpp
+@@ -164,6 +164,45 @@ TEST_CASE("a trim step within the deadband of the floor still counts once")
+ 	CHECK(s.changes == 3);
+ }
+ 
++TEST_CASE("a trim waits for the last change to show in the blob counts")
++{
++	Script s;
++	s.run(1, DAY);
++	s.run(1, DAY, 100.0f);
++	CHECK(s.ce.current_us == 2000);
++	s.run(1, DAY, 100.0f);
++	CHECK(s.ce.current_us == 1400);
++}
++
++TEST_CASE("no blobs at all do not release a trim")
++{
++	Script s;
++	s.run(10, DAY);
++	s.run(10, DAY, 100.0f);
++	s.run(30, DAY, 0.0f);
++	CHECK(s.ce.current_us == 700);
++}
++
++TEST_CASE("a new control content drops the trim")
++{
++	Script s;
++	s.run(10, DAY);
++	s.run(10, DAY, 100.0f);
++	s.control("manual 3000");
++	s.run(2, DAY);
++	s.control("auto 1");
++	s.run(2, DAY);
++	CHECK(s.ce.current_us == 2000);
++}
++
++TEST_CASE("one second of bright light is damped")
++{
++	Script s;
++	s.run(10, DAY);
++	s.run(1, SUN);
++	CHECK(s.ce.current_us > 1000);
++}
++
+ TEST_CASE("blob counts around the limit do not oscillate")
+ {
+ 	Script s;
+@@ -287,5 +326,12 @@ TEST_CASE("feedback takes medians and ignores one busy camera")
+ 	CHECK_FALSE(in.light_valid);
+ 	CHECK_FALSE(in.blobs_valid);
+ 
++	// A few frames are not a blob count.
++	for (int i = 0; i < 5; i++) {
++		wmr_ctrl_exposure_feedback_add_blobs(&fb, 0, 100);
++	}
++	wmr_ctrl_exposure_feedback_take(&fb, &in);
++	CHECK_FALSE(in.blobs_valid);
++
+ 	wmr_ctrl_exposure_feedback_destroy(&fb);
+ }

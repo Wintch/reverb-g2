@@ -1,0 +1,329 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 02:51:01 -0300
+Subject: [PATCH] d/wmr: Opt-in haptics for G2 controllers on Bluetooth
+
+WMR_BT_HAPTICS=1, off by default, NEEDS VALIDATION ON HARDWARE.
+
+Output report 4 of the G2 controller is [04, trigger, intensity 0..100].
+Triggers 0 and 4 stop the controller's input stream for about ten seconds, and
+nothing is known that safely stops a vibration. So only trigger 1 is sent, as
+pulses repeated every 100 ms while the requested duration lasts (at most 5 s),
+and ending an effect means ending the repeats. That a trigger 1 vibration ends by
+itself is an assumption that has not been checked: if it does not, this scheme is
+wrong. The pulse interval is a guess too.
+
+The read thread no longer holds hid_lock while it waits in a read, so a write
+from another thread is not delayed by it. Only the read thread replaces the
+handle, under the lock.
+
+Only the Bluetooth path changes. Tested against a fake HID device only, including
+under ASan and TSan.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_bt_controller.c |  96 ++++++++++++++++++++-
+ src/xrt/drivers/wmr/wmr_bt_controller.h |  14 ++-
+ tests/tests_wmr_bt.cpp                  | 108 ++++++++++++++++++++++++
+ 3 files changed, 213 insertions(+), 5 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_bt_controller.c b/src/xrt/drivers/wmr/wmr_bt_controller.c
+index 71d9ece9a..2043bc599 100644
+--- a/src/xrt/drivers/wmr/wmr_bt_controller.c
++++ b/src/xrt/drivers/wmr/wmr_bt_controller.c
+@@ -12,6 +12,8 @@
+ #include "os/os_time.h"
+ #include "os/os_hid.h"
+ 
++#include "util/u_debug.h"
++#include "util/u_device.h"
+ #include "util/u_trace_marker.h"
+ 
+ #include "wmr_common.h"
+@@ -50,6 +52,80 @@ wmr_bt_connection(struct wmr_controller_connection *p)
+ static bool
+ send_bytes(struct wmr_controller_connection *wcc, const uint8_t *buffer, uint32_t buf_size);
+ 
++/*
++ * Haptics over Bluetooth, WMR_BT_HAPTICS=1, off by default. NEEDS VALIDATION ON
++ * HARDWARE.
++ *
++ * The G2 controller's HID descriptor has output report 4 as [04, trigger,
++ * intensity 0..100]. Observed by hand: trigger 3 buzzes continuously, 1 and 2
++ * vibrate, and 0 or 4 stop the controller's input stream for about 10 s. So 0 and
++ * 4 must never be sent, and nothing is known that safely stops a vibration.
++ *
++ * Therefore only trigger 1 is used, repeated while the requested duration lasts,
++ * and nothing is sent to stop: ending the effect means ending the repeats. This
++ * assumes a trigger 1 vibration ends by itself, which has not been verified. If it
++ * does not, the controller keeps vibrating and this scheme is wrong. The interval
++ * between pulses is also a guess.
++ */
++#define WMR_BT_HAPTIC_REPORT_ID 0x04
++#define WMR_BT_HAPTIC_TRIGGER 0x01
++#define WMR_BT_HAPTIC_PULSE_INTERVAL_NS ((uint64_t)100 * U_TIME_1MS_IN_NS)
++//! Longest effect, so an application asking for an infinite one can not leave it running.
++#define WMR_BT_HAPTIC_MAX_DURATION_NS ((uint64_t)5 * U_TIME_1S_IN_NS)
++
++//! Send the next pulse if there is one to send, call with hid_lock held.
++static void
++haptics_pulse_if_due_locked(struct wmr_bt_connection *conn)
++{
++	uint64_t now_ns = os_monotonic_get_ns();
++	if (conn->controller_hid == NULL || conn->haptics.intensity == 0 || now_ns >= conn->haptics.end_ns ||
++	    now_ns < conn->haptics.next_pulse_ns) {
++		return;
++	}
++
++	const uint8_t report[3] = {WMR_BT_HAPTIC_REPORT_ID, WMR_BT_HAPTIC_TRIGGER, conn->haptics.intensity};
++	if (os_hid_write(conn->controller_hid, report, sizeof(report)) != (int)sizeof(report)) {
++		WMR_DEBUG(conn, "WMR Controller (Bluetooth): haptic write failed");
++	}
++	conn->haptics.next_pulse_ns = now_ns + WMR_BT_HAPTIC_PULSE_INTERVAL_NS;
++}
++
++static xrt_result_t
++set_output(struct xrt_device *xdev, enum xrt_output_name name, const struct xrt_output_value *value)
++{
++	struct wmr_controller_base *wcb = (struct wmr_controller_base *)xdev;
++	struct wmr_bt_connection *conn = wmr_bt_connection(wcb->wcc);
++
++	if (name != xdev->outputs[0].name || value->type != XRT_OUTPUT_VALUE_TYPE_VIBRATION) {
++		U_LOG_XDEV_UNSUPPORTED_OUTPUT(xdev, conn->log_level, name);
++		return XRT_ERROR_OUTPUT_UNSUPPORTED;
++	}
++
++	float amplitude = value->vibration.amplitude;
++	int64_t duration_ns = value->vibration.duration_ns;
++
++	// XRT_MIN_HAPTIC_DURATION is negative: one pulse. Long enough to survive the rate limit.
++	if (duration_ns < (int64_t)WMR_BT_HAPTIC_PULSE_INTERVAL_NS) {
++		duration_ns = WMR_BT_HAPTIC_PULSE_INTERVAL_NS;
++	}
++	if (duration_ns > (int64_t)WMR_BT_HAPTIC_MAX_DURATION_NS) {
++		duration_ns = WMR_BT_HAPTIC_MAX_DURATION_NS;
++	}
++
++	os_mutex_lock(&conn->hid_lock);
++	if (conn->controller_hid == NULL || !(amplitude > 0.01f)) {
++		conn->haptics.intensity = 0;
++	} else {
++		int intensity = (int)((amplitude < 1.0f ? amplitude : 1.0f) * 100.0f + 0.5f);
++		conn->haptics.intensity = (uint8_t)intensity;
++		conn->haptics.end_ns = os_monotonic_get_ns() + duration_ns;
++		haptics_pulse_if_due_locked(conn);
++	}
++	os_mutex_unlock(&conn->hid_lock);
++
++	return XRT_SUCCESS;
++}
++
+ //! Turn on status reports and IMU, the same commands as at controller creation.
+ static void
+ send_enable(struct wmr_bt_connection *conn)
+@@ -68,6 +144,7 @@ close_lost_controller(struct wmr_bt_connection *conn)
+ 	os_mutex_lock(&conn->hid_lock);
+ 	os_hid_destroy(conn->controller_hid);
+ 	conn->controller_hid = NULL;
++	conn->haptics.intensity = 0;
+ 	os_mutex_unlock(&conn->hid_lock);
+ 
+ 	wmr_controller_base_set_connected(conn->base.wcb, false);
+@@ -123,13 +200,12 @@ read_packets(struct wmr_bt_connection *conn)
+ 
+ 	unsigned char buffer[WMR_MOTION_CONTROLLER_MSG_BUFFER_SIZE];
+ 
+-	// Better cpu efficiency with blocking reads instead of multiple reads.
+-	os_mutex_lock(&conn->hid_lock);
+-	int size = os_hid_read(conn->controller_hid, buffer, sizeof(buffer), 500);
++	// Better cpu efficiency with blocking reads instead of multiple reads. No lock,
++	// see controller_hid. With haptics on, wake up often enough to repeat pulses.
++	int size = os_hid_read(conn->controller_hid, buffer, sizeof(buffer), conn->haptics_enabled ? 20 : 500);
+ 
+ 	// Get the timing as close to reading packet as possible.
+ 	uint64_t now_ns = os_monotonic_get_ns();
+-	os_mutex_unlock(&conn->hid_lock);
+ 
+ 	DRV_TRACE_IDENT(read_packets_got);
+ 
+@@ -227,6 +303,11 @@ wmr_bt_connection_run_thread(void *ptr)
+ 			try_reopen(conn);
+ 		} else {
+ 			keep_going = read_packets(conn);
++
++			os_mutex_lock(&conn->hid_lock);
++			haptics_pulse_if_due_locked(conn);
++			os_mutex_unlock(&conn->hid_lock);
++
+ 			if (conn->lost && conn->controller_hid != NULL &&
+ 			    (uint64_t)os_monotonic_get_ns() - conn->last_enable_ns > WMR_BT_ENABLE_INTERVAL_NS) {
+ 				send_enable(conn);
+@@ -392,6 +473,13 @@ wmr_bt_controller_create(struct os_hid_device *controller_hid,
+ 
+ 	struct xrt_device *xdev = &wcb->base;
+ 
++	// The report is only known for the G2 controller.
++	if (pid == REVERB_G2_CONTROLLER_PID && debug_get_bool_option("WMR_BT_HAPTICS", false)) {
++		WMR_INFO(conn, "%s: experimental Bluetooth haptics enabled", xdev->str);
++		conn->haptics_enabled = true;
++		xdev->set_output = set_output;
++	}
++
+ 	// Hand over controller device to reading thread.
+ 	ret = os_thread_helper_start(&conn->controller_thread, wmr_bt_connection_run_thread, conn);
+ 	if (ret != 0) {
+diff --git a/src/xrt/drivers/wmr/wmr_bt_controller.h b/src/xrt/drivers/wmr/wmr_bt_controller.h
+index 348e62ada..749b67ab6 100644
+--- a/src/xrt/drivers/wmr/wmr_bt_controller.h
++++ b/src/xrt/drivers/wmr/wmr_bt_controller.h
+@@ -44,7 +44,8 @@ struct wmr_bt_connection
+ 	enum u_logging_level log_level;
+ 
+ 	//! NULL while the controller is lost. Only the read thread replaces it, under
+-	//! @ref hid_lock; every other thread needs the lock to use it.
++	//! @ref hid_lock; every other thread needs the lock to use it. The read thread
++	//! reads without the lock, so that writers never wait for a read to time out.
+ 	struct os_hid_device *controller_hid;
+ 	struct os_thread_helper controller_thread;
+ 
+@@ -56,6 +57,17 @@ struct wmr_bt_connection
+ 	char address[24];
+ 	wmr_bt_reopen_func reopen;
+ 
++	//! WMR_BT_HAPTICS is on and this controller supports it, set before the read thread starts.
++	bool haptics_enabled;
++
++	//! The vibration in progress, protected by @ref hid_lock.
++	struct
++	{
++		uint8_t intensity; //!< 1..100, 0 when not vibrating.
++		uint64_t end_ns;
++		uint64_t next_pulse_ns;
++	} haptics;
++
+ 	//! @name Owned by the read thread.
+ 	//! @{
+ 	bool lost;
+diff --git a/tests/tests_wmr_bt.cpp b/tests/tests_wmr_bt.cpp
+index 0b66bb214..78130ae7c 100644
+--- a/tests/tests_wmr_bt.cpp
++++ b/tests/tests_wmr_bt.cpp
+@@ -17,6 +17,8 @@
+ 
+ #include "catch_amalgamated.hpp"
+ 
++#include <cmath>
++
+ 
+ static FakeController *g_prober_ctrl = NULL;
+ 
+@@ -235,3 +237,109 @@ TEST_CASE("wmr_bt: the hidraw node is matched by Bluetooth address")
+ 	CHECK(std::string(path) == "/dev/hidraw3");
+ 	CHECK_FALSE(wmr_bt_find_hidraw(dir.c_str(), 0x045e, 0x066a, "AA:BB:CC:00:00:03", path, sizeof(path)));
+ }
++
++
++static std::vector<std::vector<uint8_t>>
++haptic_reports(FakeController &ctrl)
++{
++	std::vector<std::vector<uint8_t>> out;
++	for (const auto &w : ctrl.written()) {
++		if (w[0] == 0x04) {
++			out.push_back(w);
++		}
++	}
++	return out;
++}
++
++static xrt_result_t
++vibrate(struct xrt_device *xdev, float amplitude, int64_t duration_ns)
++{
++	struct xrt_output_value value = {};
++	value.type = XRT_OUTPUT_VALUE_TYPE_VIBRATION;
++	value.vibration.amplitude = amplitude;
++	value.vibration.duration_ns = duration_ns;
++	return xrt_device_set_output(xdev, XRT_OUTPUT_NAME_G2_CONTROLLER_HAPTIC, &value);
++}
++
++TEST_CASE("wmr_bt: haptics are off by default")
++{
++	unsetenv("WMR_BT_HAPTICS");
++	FakeController ctrl;
++	struct xrt_device *xdev = create_controller(ctrl);
++	REQUIRE(xdev != NULL);
++
++	vibrate(xdev, 1.0f, U_TIME_1S_IN_NS);
++	std::this_thread::sleep_for(std::chrono::milliseconds(150));
++	CHECK(haptic_reports(ctrl).empty());
++
++	xrt_device_destroy(&xdev);
++}
++
++TEST_CASE("wmr_bt: haptic reports never use a stalling trigger")
++{
++	setenv("WMR_BT_HAPTICS", "1", 1);
++	FakeController ctrl;
++	struct xrt_device *xdev = create_controller(ctrl);
++	REQUIRE(xdev != NULL);
++
++	const float amplitudes[] = {-1.0f, 0.0f, 0.001f, 0.02f, 0.5f, 1.0f, 7.0f, NAN, INFINITY};
++	const int64_t durations[] = {XRT_MIN_HAPTIC_DURATION, 0, 1, U_TIME_1S_IN_NS, XRT_INFINITE_DURATION};
++	for (float amplitude : amplitudes) {
++		for (int64_t duration : durations) {
++			CHECK(vibrate(xdev, amplitude, duration) == XRT_SUCCESS);
++			std::this_thread::sleep_for(std::chrono::milliseconds(11));
++		}
++	}
++
++	// Repeats for as long as asked, then stops without sending anything else.
++	vibrate(xdev, 0.0f, 0);
++	std::this_thread::sleep_for(std::chrono::milliseconds(150));
++	size_t before = haptic_reports(ctrl).size();
++	vibrate(xdev, 0.5f, 450 * U_TIME_1MS_IN_NS);
++	std::this_thread::sleep_for(std::chrono::milliseconds(800));
++	size_t pulses = haptic_reports(ctrl).size() - before;
++	CHECK(pulses >= 4);
++	CHECK(pulses <= 5);
++
++	// An application calling every frame does not flood the controller.
++	before = haptic_reports(ctrl).size();
++	for (int i = 0; i < 50; i++) {
++		vibrate(xdev, 0.5f, XRT_MIN_HAPTIC_DURATION);
++		std::this_thread::sleep_for(std::chrono::milliseconds(10));
++	}
++	CHECK(haptic_reports(ctrl).size() - before <= 8);
++
++	// A stop request ends the repeats.
++	vibrate(xdev, 1.0f, XRT_INFINITE_DURATION);
++	vibrate(xdev, 0.0f, 0);
++	before = haptic_reports(ctrl).size();
++	std::this_thread::sleep_for(std::chrono::milliseconds(300));
++	CHECK(haptic_reports(ctrl).size() == before);
++
++	// Losing the controller ends the effect, it does not resume when it is back.
++	vibrate(xdev, 1.0f, XRT_INFINITE_DURATION);
++	ctrl.gone = true;
++	REQUIRE(wait_for([&] { return ctrl.open_handles == 0; }));
++	CHECK(vibrate(xdev, 1.0f, U_TIME_1S_IN_NS) == XRT_SUCCESS);
++	before = haptic_reports(ctrl).size();
++	ctrl.gone = false;
++	REQUIRE(wait_for([&] { return is_tracked(xdev); }));
++	std::this_thread::sleep_for(std::chrono::milliseconds(300));
++	CHECK(haptic_reports(ctrl).size() == before);
++
++	// Destroyed while vibrating.
++	vibrate(xdev, 1.0f, XRT_INFINITE_DURATION);
++	xrt_device_destroy(&xdev);
++	CHECK(ctrl.open_handles == 0);
++
++	auto reports = haptic_reports(ctrl);
++	REQUIRE(reports.size() > 10);
++	for (const auto &r : reports) {
++		REQUIRE(r.size() == 3);
++		CHECK(r[1] == 0x01);
++		CHECK(r[2] >= 1);
++		CHECK(r[2] <= 100);
++	}
++
++	unsetenv("WMR_BT_HAPTICS");
++}

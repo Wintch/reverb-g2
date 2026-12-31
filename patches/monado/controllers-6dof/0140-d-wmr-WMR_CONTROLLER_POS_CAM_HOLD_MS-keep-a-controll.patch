@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:51:45 -0300
+Subject: [PATCH] d/wmr: WMR_CONTROLLER_POS_CAM_HOLD_MS: keep a controller's
+ position on one camera
+
+The tracking cameras disagree by a few mm on where a controller is, and the
+reported position took whichever camera finished each frame first. A still hand
+stepped between their answers, and the velocity prediction multiplied each step.
+With the option set, another camera is used only once the last one has been
+silent for that long. Unset or 0 keeps the old behaviour. The tracker's prior
+still gets every solve.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c | 22 ++++++++++++++++++++--
+ src/xrt/drivers/wmr/wmr_controller_base.h |  3 +++
+ tests/tests_wmr_output.cpp                | 23 +++++++++++++++++++++++
+ tests/tests_wmr_output_shim.c             |  7 +++++++
+ tests/tests_wmr_output_shim.h             |  3 +++
+ 5 files changed, 56 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 12ee7c0a4..04cf361c7 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -69,6 +69,10 @@ DEBUG_GET_ONCE_FLOAT_OPTION(wmr_constellation_pos_filter_beta, "WMR_CONSTELLATIO
+ //! How far past the newest solve the reported position may be extrapolated with the velocity estimated
+ //! from consecutive solves, in ms. 0 = no extrapolation.
+ DEBUG_GET_ONCE_NUM_OPTION(wmr_controller_pos_horizon_ms, "WMR_CONTROLLER_POS_HORIZON_MS", 0)
++//! Keep the reported position on the camera that gave the last one: another camera's solve is used only
++//! once that one has been silent for this many ms. The cameras disagree by a few mm, so alternating
++//! between them shakes a still hand. The tracker's prior still gets every solve. 0 = off.
++DEBUG_GET_ONCE_NUM_OPTION(wmr_controller_pos_cam_hold_ms, "WMR_CONTROLLER_POS_CAM_HOLD_MS", 0)
+ //! Clamp on that estimated speed, in cm/s.
+ DEBUG_GET_ONCE_NUM_OPTION(wmr_controller_pos_max_speed_cm_s, "WMR_CONTROLLER_POS_MAX_SPEED_CM_S", 300)
+ //! Time constant of the exponential smoothing of the solve-to-solve velocity, in ms.
+@@ -2104,7 +2108,9 @@ output_set_connected(struct wmr_controller_base *wcb, bool connected)
+ static void
+ output_history_push_locked(struct wmr_controller_base *wcb,
+                            const struct xrt_space_relation *raw,
+-                           int64_t ts_ns)
++                           int64_t ts_ns,
++                           size_t mosaic_index,
++                           size_t camera_index)
+ {
+ 	// A gap this long means the hand was lost: restart the filter instead of smearing the old
+ 	// position into the new one. Do not differentiate across the shorter one.
+@@ -2115,6 +2121,17 @@ output_history_push_locked(struct wmr_controller_base *wcb,
+ 	if (wcb->constellation.output_last_ts_ns != 0 && ts_ns <= wcb->constellation.output_last_ts_ns) {
+ 		return;
+ 	}
++	const int64_t cam_hold_ns =
++	    (int64_t)debug_get_num_option_wmr_controller_pos_cam_hold_ms() * U_TIME_1MS_IN_NS;
++	bool other_camera = mosaic_index != wcb->constellation.output_mosaic_index ||
++	                    camera_index != wcb->constellation.output_camera_index;
++	if (wcb->constellation.output_last_ts_ns != 0 && other_camera &&
++	    ts_ns - wcb->constellation.output_last_ts_ns < cam_hold_ns) {
++		return;
++	}
++	wcb->constellation.output_mosaic_index = mosaic_index;
++	wcb->constellation.output_camera_index = camera_index;
++
+ 	if (wcb->constellation.output_last_ts_ns != 0 &&
+ 	    ts_ns - wcb->constellation.output_last_ts_ns > filter_reset_gap_ns) {
+ 		output_motion_reset_locked(wcb);
+@@ -2534,7 +2551,8 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	// A solve from a camera frame taken before the connection was lost can still arrive after it.
+ 	if (!wcb->constellation.output_disconnected) {
+ 		m_relation_history_push(wcb->constellation.relation_history, &relation, sample->timestamp_ns);
+-		output_history_push_locked(wcb, &relation, sample->timestamp_ns);
++		output_history_push_locked(wcb, &relation, sample->timestamp_ns, sample->mosaic_index,
++		                           sample->camera_index);
+ 		wmr_ctrl_exposure_count_solve(wcb->base.device_type == XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER ? 0 : 1);
+ 	}
+ 
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index cb72c6815..5baf8f01a 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -249,6 +249,9 @@ struct wmr_controller_base
+ 		struct xrt_vec3 output_last_pos;
+ 		struct xrt_vec3 output_velocity;
+ 		bool output_velocity_valid;
++		//! Camera that gave the newest sample, see WMR_CONTROLLER_POS_CAM_HOLD_MS.
++		size_t output_mosaic_index;
++		size_t output_camera_index;
+ 
+ 		/*!
+ 		 * WMR_CONTROLLER_IMU_BRIDGE_MS: world-frame linear acceleration (fusion orientation times
+diff --git a/tests/tests_wmr_output.cpp b/tests/tests_wmr_output.cpp
+index 755dc68a7..54444e3dc 100644
+--- a/tests/tests_wmr_output.cpp
++++ b/tests/tests_wmr_output.cpp
+@@ -23,6 +23,7 @@ static const bool options_set = [] {
+ 	setenv("WMR_CONSTELLATION_GRAVITY_GATE_DEG", "0", 1);
+ 	setenv("WMR_CONSTELLATION_POS_FILTER", "1000", 1); // Practically no lag.
+ 	setenv("WMR_CONTROLLER_POS_HORIZON_MS", "50", 1);
++	setenv("WMR_CONTROLLER_POS_CAM_HOLD_MS", "30", 1);
+ 	setenv("WMR_CONTROLLER_PRIOR_VELOCITY", "1", 1);
+ 	setenv("WMR_CONTROLLER_IMU_BRIDGE_MS", "250", 1);
+ 	setenv("WMR_CONTROLLER_IMU_TIME_OFFSET_MS", "0", 1);
+@@ -155,3 +156,25 @@ TEST_CASE("wmr controller output survives concurrent solves, IMU, reads and disc
+ 	reader.join();
+ 	tests_wmr_output_destroy(t);
+ }
++
++TEST_CASE("wmr controller output stays on one camera while it keeps solving")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	// Camera 1 reads 5 mm further and solves in between: none of it reaches the output.
++	for (int ms = 0; ms <= 200; ms += 10) {
++		tests_wmr_output_solve_camera(t, T0 + ms * MS, 0.1f, 0);
++		tests_wmr_output_solve_camera(t, T0 + (ms + 5) * MS, 0.105f, 1);
++		CHECK(tests_wmr_output_get(t, T0 + (ms + 5) * MS).x == Catch::Approx(0.1f).margin(0.0001));
++	}
++	// The tracker's prior still follows every camera.
++	CHECK(tests_wmr_output_prior(t, T0 + 205 * MS).x == Catch::Approx(0.105f).margin(0.001));
++
++	// Camera 0 goes quiet: camera 1 takes over after the hold, and keeps it.
++	tests_wmr_output_solve_camera(t, T0 + 225 * MS, 0.105f, 1);
++	CHECK(tests_wmr_output_get(t, T0 + 225 * MS).x == Catch::Approx(0.1f).margin(0.0001));
++	tests_wmr_output_solve_camera(t, T0 + 235 * MS, 0.105f, 1);
++	CHECK(tests_wmr_output_get(t, T0 + 235 * MS).x == Catch::Approx(0.105f).margin(0.001));
++	tests_wmr_output_solve_camera(t, T0 + 240 * MS, 0.1f, 0);
++	CHECK(tests_wmr_output_get(t, T0 + 240 * MS).x == Catch::Approx(0.105f).margin(0.001));
++	tests_wmr_output_destroy(t);
++}
+diff --git a/tests/tests_wmr_output_shim.c b/tests/tests_wmr_output_shim.c
+index e542520d6..6cbf1d658 100644
+--- a/tests/tests_wmr_output_shim.c
++++ b/tests/tests_wmr_output_shim.c
+@@ -48,9 +48,16 @@ tests_wmr_output_destroy(struct tests_wmr_output *t)
+ 
+ void
+ tests_wmr_output_solve(struct tests_wmr_output *t, int64_t ts_ns, float x)
++{
++	tests_wmr_output_solve_camera(t, ts_ns, x, 0);
++}
++
++void
++tests_wmr_output_solve_camera(struct tests_wmr_output *t, int64_t ts_ns, float x, int camera)
+ {
+ 	struct t_constellation_tracker_sample sample = {
+ 	    .timestamp_ns = ts_ns,
++	    .camera_index = (size_t)camera,
+ 	    .pose = {{0, 0, 0, 1}, {x, 1.0f, -0.5f}},
+ 	};
+ 	constellation_sample_store(&t->wcb.constellation.device, &sample);
+diff --git a/tests/tests_wmr_output_shim.h b/tests/tests_wmr_output_shim.h
+index 2516c52cf..85c4019a3 100644
+--- a/tests/tests_wmr_output_shim.h
++++ b/tests/tests_wmr_output_shim.h
+@@ -31,6 +31,9 @@ tests_wmr_output_destroy(struct tests_wmr_output *t);
+ //! A solve at (x, 1, -0.5).
+ void
+ tests_wmr_output_solve(struct tests_wmr_output *t, int64_t ts_ns, float x);
++//! The same solve, from another camera.
++void
++tests_wmr_output_solve_camera(struct tests_wmr_output *t, int64_t ts_ns, float x, int camera);
+ //! A level IMU sample with a world acceleration along x.
+ void
+ tests_wmr_output_imu(struct tests_wmr_output *t, int64_t host_ns, float accel_x);

@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:30:49 -0300
+Subject: [PATCH] t/constellation: Log once a second what became of each
+ device's solves
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../constellation/t_constellation_tracker.cpp | 20 +++++++++++++++++++
+ .../t_constellation_tracker_internal.hpp      | 10 ++++++++++
+ 2 files changed, 30 insertions(+)
+
+diff --git a/src/xrt/tracking/constellation/t_constellation_tracker.cpp b/src/xrt/tracking/constellation/t_constellation_tracker.cpp
+index a9acdff0c..959dc7956 100644
+--- a/src/xrt/tracking/constellation/t_constellation_tracker.cpp
++++ b/src/xrt/tracking/constellation/t_constellation_tracker.cpp
+@@ -1103,6 +1103,22 @@ Camera::processSampleFast(CameraSample &sample)
+ 			math_pose_convert_opencv(&device_predicted_relation.pose, &Tcv_world_device_predicted.value());
+ 		}
+ 
++		// Once a second, by frame time. Only the camera thread that moves since_ns forward logs.
++		device->stats.frames++;
++		int64_t since_ns = device->stats.since_ns.load();
++		if (since_ns == 0) {
++			device->stats.since_ns.compare_exchange_strong(since_ns, sample.timestamp_ns);
++		} else if (sample.timestamp_ns - since_ns >= (int64_t)U_TIME_1S_IN_NS &&
++		           device->stats.since_ns.compare_exchange_strong(since_ns, sample.timestamp_ns)) {
++			uint32_t frames = device->stats.frames.exchange(0);
++			uint32_t found = device->stats.found.exchange(0);
++			uint32_t gravity = device->stats.gravity_rejected.exchange(0);
++			// Not CT_INFO: the tracker's own log level hides it in the sessions.
++			U_LOG_I("constellation device %d last second: %u camera frames, %u poses delivered, %u rejected by the "
++			        "tracker's gravity gate",
++			        device->id, frames, found, gravity);
++		}
++
+ 		auto &device_state = sample.putDeviceState(device->id);
+ 		device_state.Txr_world_device_prior = Tcv_world_device_predicted.has_value()
+ 		                                          ? std::optional<xrt_pose>(device_predicted_relation.pose)
+@@ -1326,6 +1342,8 @@ Camera::pushPose(CameraSample &camera_sample,
+ 		average_brightness = 1.0f;
+ 	}
+ 
++	device->stats.found++;
++
+ 	// Mark that we found a pose
+ 	device_state.found_pose = {
+ 	    .Tcv_cam_device = Tcv_cam_device,
+@@ -1564,6 +1582,8 @@ Camera::deviceGravityRejected(std::unique_ptr<Device> &device,
+ 		return false;
+ 	}
+ 
++	device->stats.gravity_rejected++;
++
+ 	uint64_t *count = seed_recovery_counter_slot(tracker_gravity_reject_count, device->id);
+ 	(*count)++;
+ 	if (*count == 1 || (*count % 100) == 0) {
+diff --git a/src/xrt/tracking/constellation/t_constellation_tracker_internal.hpp b/src/xrt/tracking/constellation/t_constellation_tracker_internal.hpp
+index dcb2c6d2b..af472a6b6 100644
+--- a/src/xrt/tracking/constellation/t_constellation_tracker_internal.hpp
++++ b/src/xrt/tracking/constellation/t_constellation_tracker_internal.hpp
+@@ -26,6 +26,7 @@
+ 
+ #include "math/m_api.h"
+ 
++#include <atomic>
+ #include <vector>
+ #include <map>
+ #include <memory>
+@@ -473,6 +474,15 @@ public: // Fields
+ 	} locked_data;
+ 	// clang-format on
+ 
++	//! What the tracker made of this device in the last second, logged once a second.
++	struct
++	{
++		std::atomic<int64_t> since_ns{0};
++		std::atomic<uint32_t> frames{0};           //!< camera frames searched
++		std::atomic<uint32_t> found{0};            //!< poses delivered, fast or slow path
++		std::atomic<uint32_t> gravity_rejected{0}; //!< candidates the tracker's gravity gate dropped
++	} stats;
++
+ public: // Methods
+ 	Device(t_constellation_tracker_device_params *params,
+ 	       t_constellation_tracker_device *device,

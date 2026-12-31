@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 04:13:19 -0300
+Subject: [PATCH] d/wmr: Hold a lost controller where it was last seen, and
+ smooth its position
+
+Two opt-in options for controller constellation tracking, both off by default.
+
+WMR_CONSTELLATION_HOLD_MS: once the newest optical sample is older than
+WMR_CONSTELLATION_MAX_AGE_MS the hand jumped to a fixed placeholder at the lower
+left/right of the origin. With this set it stays at the last seen position,
+reported as valid but not tracked, for that long.
+
+WMR_CONSTELLATION_POS_FILTER (and _BETA): one-euro filter on the reported
+position. The tracker's own prior keeps reading the raw samples, so the lag of
+the filter does not feed back into the search.
+
+Worn once with 600000 and 2 Hz: the jumps to the placeholder and the jitter of a
+still hand (about 0.5 mm before) were judged much better. The lag it may add was
+not measured.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c | 38 +++++++++++++++++++++--
+ src/xrt/drivers/wmr/wmr_controller_base.h |  9 ++++++
+ 2 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index b3ff15167..59b56fe42 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -59,6 +59,12 @@ DEBUG_GET_ONCE_BOOL_OPTION(wmr_controller_full_cal_left, "WMR_CONTROLLER_FULL_CA
+ //! How stale a constellation sample may be before the controller falls back to the placeholder
+ //! pose. See the use site: 200 ms was shorter than the interval samples actually arrive at.
+ DEBUG_GET_ONCE_NUM_OPTION(wmr_constellation_max_age_ms, "WMR_CONSTELLATION_MAX_AGE_MS", 500)
++//! Keep a controller the cameras lost at its last seen position, valid but not tracked, for this long
++//! instead of sending it to the fixed placeholder. 0 = off.
++DEBUG_GET_ONCE_NUM_OPTION(wmr_constellation_hold_ms, "WMR_CONSTELLATION_HOLD_MS", 0)
++//! One-euro filter on the reported controller position: cutoff in Hz at rest (0 = off), and how many Hz each m/s adds.
++DEBUG_GET_ONCE_FLOAT_OPTION(wmr_constellation_pos_filter, "WMR_CONSTELLATION_POS_FILTER", 0.0f)
++DEBUG_GET_ONCE_FLOAT_OPTION(wmr_constellation_pos_filter_beta, "WMR_CONSTELLATION_POS_FILTER_BETA", 40.0f)
+ DEBUG_GET_ONCE_FLOAT_OPTION(wmr_constellation_gravity_gate_deg, "WMR_CONSTELLATION_GRAVITY_GATE_DEG", 14.0f)
+ 
+ //! World-frame absurdity guard for an arriving constellation sample, in metres (reverb-g2 T223).
+@@ -1088,8 +1094,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	if (wcb->constellation.tracker != NULL && wcb->constellation.sample_count > 0 &&
+ 	    constellation_sample_age_ns < WMR_CONSTELLATION_MAX_SAMPLE_AGE_NS) {
+ 		struct xrt_space_relation constellation_relation = XRT_SPACE_RELATION_ZERO;
+-		m_relation_history_get(wcb->constellation.relation_history, at_timestamp_ns,
+-		                       &constellation_relation);
++		m_relation_history_get(wcb->constellation.output_history, at_timestamp_ns, &constellation_relation);
+ 
+ 		// Position only, deliberately: the orientation in the history is the constellation
+ 		// solve's, and the IMU's (applied further down, under the lock) is better. Taking only
+@@ -1101,6 +1106,17 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 			    relation.relation_flags | XRT_SPACE_RELATION_POSITION_VALID_BIT |
+ 			    XRT_SPACE_RELATION_POSITION_TRACKED_BIT);
+ 		}
++	} else if (wcb->constellation.tracker != NULL && wcb->constellation.sample_count > 0 &&
++	           constellation_sample_age_ns <
++	               (int64_t)debug_get_num_option_wmr_constellation_hold_ms() * U_TIME_1MS_IN_NS) {
++		// Lost: stay where it was last seen. The newest stored sample as it is, not a prediction.
++		int64_t last_ts = 0;
++		struct xrt_space_relation last = XRT_SPACE_RELATION_ZERO;
++		if (m_relation_history_get_latest(wcb->constellation.output_history, &last_ts, &last)) {
++			pose.position = last.pose.position;
++			relation.relation_flags = (enum xrt_space_relation_flags)(relation.relation_flags |
++			                                                          XRT_SPACE_RELATION_POSITION_VALID_BIT);
++		}
+ 	}
+ 	relation.pose = pose;
+ 
+@@ -1283,6 +1299,7 @@ wmr_controller_base_deinit(struct wmr_controller_base *wcb)
+ 	// After remove_device: the tracker reads this history through the device's tracking_source, so
+ 	// it must not be freed while the tracker can still call in.
+ 	m_relation_history_destroy(&wcb->constellation.relation_history);
++	m_relation_history_destroy(&wcb->constellation.output_history);
+ 
+ 	// Remove the variable tracking.
+ 	u_var_remove_root(wcb);
+@@ -2047,6 +2064,17 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	};
+ 	m_relation_history_push(wcb->constellation.relation_history, &relation, sample->timestamp_ns);
+ 
++	if (debug_get_float_option_wmr_constellation_pos_filter() > 0.0f) {
++		struct m_filter_euro_vec3 *f = &wcb->constellation.pos_filter;
++		// Several cameras can solve the same frame, and the slow path delivers late: only move forward.
++		if (!f->base.have_prev_y || (uint64_t)sample->timestamp_ns > f->base.prev_ts) {
++			m_filter_euro_vec3_run(f, sample->timestamp_ns, &sample->pose.position, &relation.pose.position);
++			m_relation_history_push(wcb->constellation.output_history, &relation, sample->timestamp_ns);
++		}
++	} else {
++		m_relation_history_push(wcb->constellation.output_history, &relation, sample->timestamp_ns);
++	}
++
+ 	wcb->constellation.last_pose = sample->pose;
+ 	wcb->constellation.last_timestamp_ns = sample->timestamp_ns;
+ 	wcb->constellation.last_metrics = sample->metrics;
+@@ -2297,6 +2325,12 @@ wmr_controller_base_add_to_constellation_tracker(struct wmr_controller_base *wcb
+ 	if (wcb->constellation.relation_history == NULL) {
+ 		m_relation_history_create(&wcb->constellation.relation_history);
+ 	}
++	if (wcb->constellation.output_history == NULL) {
++		m_relation_history_create(&wcb->constellation.output_history);
++		m_filter_euro_vec3_init(&wcb->constellation.pos_filter,
++		                        debug_get_float_option_wmr_constellation_pos_filter(), 1.0,
++		                        debug_get_float_option_wmr_constellation_pos_filter_beta());
++	}
+ 	wcb->constellation.tracking_source.get_tracked_pose = constellation_tracking_source_get_tracked_pose;
+ 	wcb->constellation.tracking_source.get_trusted_orientation = constellation_tracking_source_get_trusted_orientation;
+ 	wcb->constellation.tracking_source.get_trusted_gravity = constellation_tracking_source_get_trusted_gravity;
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index a5623d99f..0e2198ce0 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -17,6 +17,7 @@
+ #include "os/os_threading.h"
+ #include "math/m_imu_3dof.h"
+ #include "math/m_relation_history.h"
++#include "math/m_filter_one_euro.h"
+ #include "util/u_device.h"
+ #include "util/u_logging.h"
+ #include "xrt/xrt_device.h"
+@@ -212,6 +213,14 @@ struct wmr_controller_base
+ 		 */
+ 		struct m_relation_history *relation_history;
+ 
++		/*!
++		 * Smoothed positions for the reported pose only (WMR_CONSTELLATION_POS_FILTER). The tracker's
++		 * prior keeps reading the raw history above, so the filter's lag never feeds back into it.
++		 */
++		struct m_relation_history *output_history;
++		//! Only touched from constellation_sample_store.
++		struct m_filter_euro_vec3 pos_filter;
++
+ 		/*!
+ 		 * Handed to the tracker as this device's prior (@ref
+ 		 * t_constellation_tracker_device_params.tracking_source), so it can throw out pose

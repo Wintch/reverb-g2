@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:09:29 -0300
+Subject: [PATCH] d/wmr: Use the yaw prior as the heading distrust limit when
+ it is on
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c |  7 +++++--
+ tests/tests_wmr_output.cpp                | 12 ++++++++++++
+ tests/tests_wmr_output_shim.c             | 13 +++++++++++++
+ tests/tests_wmr_output_shim.h             |  3 +++
+ 4 files changed, 33 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 33dc9d7a0..78c3c6a55 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -2356,11 +2356,14 @@ apply_solve_yaw_correction(struct wmr_controller_base *wcb,
+ 	// Ghost-solve trust window (0047's open near-pure-yaw mis-assignments produce solves at
+ 	// wildly different headings with equally-good reprojection): before the heading has ever
+ 	// locked, trust any error (the boot offset can legitimately be up to 180). Once the
+-	// error has been observed small (<15 deg = locked), a sudden huge error (>60 deg) is far
++	// error has been observed small (<15 deg = locked), a sudden huge error is far
+ 	// more likely a ghost cluster than a real re-offset -- skip it rather than un-locking a
+ 	// good heading. Unless solves keep agreeing on that other heading while none is accepted: then
+ 	// the trusted one is wrong, see wmr_heading_recovery.h.
+-	const float yaw_distrust_rad = 60.0f * ((float)M_PI / 180.0f);
++	// The limit of the yaw prior when that is on, a solve must not count as good here and be
++	// dropped there, or the other way round. 60 deg otherwise.
++	const float yaw_prior_deg = debug_get_float_option_wmr_constellation_yaw_prior_deg();
++	const float yaw_distrust_rad = (yaw_prior_deg > 0.0f ? yaw_prior_deg : 60.0f) * ((float)M_PI / 180.0f);
+ 	struct wmr_heading_recovery *recovery = &wcb->constellation.heading_recovery;
+ 	float replace_rad = 0.0f;
+ 	if (wcb->constellation.solve_yaw_locked && fabsf(yaw_error_rad) > yaw_distrust_rad) {
+diff --git a/tests/tests_wmr_output.cpp b/tests/tests_wmr_output.cpp
+index 16d89d943..80c391fb0 100644
+--- a/tests/tests_wmr_output.cpp
++++ b/tests/tests_wmr_output.cpp
+@@ -21,6 +21,7 @@ static constexpr int64_t T0 = 1000 * 1000 * MS;
+ static const bool options_set = [] {
+ 	setenv("WMR_CONSTELLATION_HOLD_MS", "600000", 1);
+ 	setenv("WMR_CONSTELLATION_GRAVITY_GATE_DEG", "0", 1);
++	setenv("WMR_CONSTELLATION_YAW_PRIOR_DEG", "30", 1);
+ 	setenv("WMR_CONSTELLATION_POS_FILTER", "1000", 1); // Practically no lag.
+ 	setenv("WMR_CONTROLLER_POS_HORIZON_MS", "50", 1);
+ 	setenv("WMR_CONTROLLER_POS_CAM_HOLD_MS", "30", 1);
+@@ -119,6 +120,17 @@ TEST_CASE("wmr controller that is disconnected has no pose and forgets its posit
+ 	tests_wmr_output_destroy(t);
+ }
+ 
++TEST_CASE("wmr controller trusts a locked heading as far as the yaw prior does")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	tests_wmr_output_set_yaw_locked(t, true);
++
++	CHECK_FALSE(tests_wmr_output_yaw_distrusts(t, 25.f));
++	// Between the yaw prior and the 60 deg used without one.
++	CHECK(tests_wmr_output_yaw_distrusts(t, 45.f));
++	tests_wmr_output_destroy(t);
++}
++
+ TEST_CASE("wmr controller output survives concurrent solves, IMU, reads and disconnects")
+ {
+ 	struct tests_wmr_output *t = tests_wmr_output_create();
+diff --git a/tests/tests_wmr_output_shim.c b/tests/tests_wmr_output_shim.c
+index 6cbf1d658..3528250d9 100644
+--- a/tests/tests_wmr_output_shim.c
++++ b/tests/tests_wmr_output_shim.c
+@@ -126,3 +126,16 @@ tests_wmr_output_yaw_correct(struct tests_wmr_output *t)
+ 	struct t_constellation_tracker_sample sample = {.pose = {wmr_constellation_rx180_bridge, {0, 0, 0}}};
+ 	apply_solve_yaw_correction(&t->wcb, &sample, 0.05f);
+ }
++
++bool
++tests_wmr_output_yaw_distrusts(struct tests_wmr_output *t, float error_deg)
++{
++	float half_rad = error_deg * ((float)M_PI / 180.0f) * 0.5f;
++	struct xrt_quat turn = {0.f, sinf(half_rad), 0.f, cosf(half_rad)};
++	struct t_constellation_tracker_sample sample = {0};
++	math_quat_rotate(&turn, &wmr_constellation_rx180_bridge, &sample.pose.orientation);
++
++	uint32_t rejected = t->wcb.constellation.heading_recovery.count;
++	apply_solve_yaw_correction(&t->wcb, &sample, 0.05f);
++	return t->wcb.constellation.heading_recovery.count != rejected;
++}
+diff --git a/tests/tests_wmr_output_shim.h b/tests/tests_wmr_output_shim.h
+index 85c4019a3..b2cc39a19 100644
+--- a/tests/tests_wmr_output_shim.h
++++ b/tests/tests_wmr_output_shim.h
+@@ -51,6 +51,9 @@ tests_wmr_output_yaw_locked(struct tests_wmr_output *t);
+ 
+ void
+ tests_wmr_output_yaw_correct(struct tests_wmr_output *t);
++//! Is a solve this far in heading from the IMU set aside as wrong?
++bool
++tests_wmr_output_yaw_distrusts(struct tests_wmr_output *t, float error_deg);
+ 
+ #ifdef __cplusplus
+ }

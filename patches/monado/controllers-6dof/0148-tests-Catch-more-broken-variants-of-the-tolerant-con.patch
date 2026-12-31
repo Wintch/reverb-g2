@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 17:25:52 -0300
+Subject: [PATCH] tests: Catch more broken variants of the tolerant controller
+ start
+
+Cover many copies of one reply, lost enable commands, a background attempt
+longer than the stall limit, a pending hand that streams but must stay
+inactive, and tighten the write count so that a fixed timeout fails.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.h |  1 +
+ tests/CMakeLists.txt                      |  5 ++-
+ tests/tests_wmr_start.cpp                 | 46 ++++++++++++++++++++++-
+ tests/wmr_fake_hid.hpp                    |  7 +++-
+ 4 files changed, 55 insertions(+), 4 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index 3ce31074e..c5cc56fc8 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -389,6 +389,7 @@ wmr_controller_base_deinit(struct wmr_controller_base *wcb);
+ //! Remember the fusion orientation for the tilt recovery. Caller holds data_lock.
+ void
+ wmr_controller_base_push_fusion_history(struct wmr_controller_base *wcb, int64_t host_ns);
++
+ //! True while a tolerant start has not finished, the device reports itself disconnected.
+ bool
+ wmr_controller_base_start_pending(struct wmr_controller_base *wcb);
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 96856e4c4..53d2e1ddc 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -27,7 +27,10 @@ set(tests
+     tests_vec3_angle
+ 	)
+ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+-	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_heading_recovery tests_wmr_output tests_wmr_start tests_wmr_tilt_recovery)
++	list(APPEND
++		tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_heading_recovery tests_wmr_output
++		tests_wmr_start tests_wmr_tilt_recovery
++		)
+ endif()
+ if(XRT_HAVE_D3D11)
+ 	list(APPEND tests tests_aux_d3d_d3d11 tests_comp_client_d3d11)
+diff --git a/tests/tests_wmr_start.cpp b/tests/tests_wmr_start.cpp
+index 9f6702e75..d4e75f43a 100644
+--- a/tests/tests_wmr_start.cpp
++++ b/tests/tests_wmr_start.cpp
+@@ -104,10 +104,11 @@ TEST_CASE("wmr_start: replies later than the timeout are accepted")
+ 
+ 	auto start = Clock::now();
+ 	struct xrt_device *xdev = create_controller(ctrl, 20000);
+-	// Seven exchanges, the growing timeout stops most of the resends.
++	// Six exchanges, the growing timeout stops most of the resends.
+ 	CHECK(since(start).count() < 8000);
+ 	check_started(ctrl, xdev);
+-	CHECK(ctrl.count_report(0x06) < 7 * 3 + 2);
++	// Six exchanges and two enables, 20 writes if the timeout stayed at 250 ms.
++	CHECK(ctrl.count_report(0x06) < 16);
+ 	xrt_device_destroy(&xdev);
+ }
+ 
+@@ -156,6 +157,45 @@ TEST_CASE("wmr_start: repeated and reordered replies do not corrupt the reads")
+ 	xrt_device_destroy(&xdev);
+ }
+ 
++TEST_CASE("wmr_start: many copies of a reply do not fail the read")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	ctrl.script = [](const uint8_t *) { return std::vector<int>(6, 1); };
++
++	struct xrt_device *xdev = create_controller(ctrl, 5000);
++	check_started(ctrl, xdev);
++	xrt_device_destroy(&xdev);
++}
++
++TEST_CASE("wmr_start: lost enable commands are sent again")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	ctrl.drop_enables = 2;
++
++	struct xrt_device *xdev = create_controller(ctrl, 5000);
++	REQUIRE(xdev != NULL);
++	CHECK_FALSE(ctrl.sensors_on);
++	CHECK(wait_for([&] { return ctrl.sensors_on.load(); }, 5000));
++	xrt_device_destroy(&xdev);
++}
++
++TEST_CASE("wmr_start: a background attempt goes on while replies arrive")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	// Six exchanges of 1.9 s each are longer than the stall limit.
++	ctrl.script = [](const uint8_t *) { return std::vector<int>{1900}; };
++	ctrl.asleep = true;
++
++	struct xrt_device *xdev = create_controller(ctrl, 300);
++	REQUIRE(xdev != NULL);
++	ctrl.asleep = false;
++	CHECK(wait_for([&] { return is_tracked(xdev); }, 40000));
++	xrt_device_destroy(&xdev);
++}
++
+ TEST_CASE("wmr_start: a silent controller gets a device and comes alive later")
+ {
+ 	tests_wmr_start_reset_tracker();
+@@ -252,6 +292,8 @@ TEST_CASE("wmr_start: giving up leaves the sensors on, also when destroyed")
+ 		CHECK(ctrl.sensors_on);
+ 
+ 		std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
++		// It streams again, but stays inactive until it is started.
++		CHECK_FALSE(is_active(xdev));
+ 
+ 		auto start = Clock::now();
+ 		xrt_device_destroy(&xdev);
+diff --git a/tests/wmr_fake_hid.hpp b/tests/wmr_fake_hid.hpp
+index 5933e351e..727a5b8d1 100644
+--- a/tests/wmr_fake_hid.hpp
++++ b/tests/wmr_fake_hid.hpp
+@@ -42,6 +42,7 @@ struct FakeController
+ 	std::atomic<bool> gone{false};      //!< Reads and writes fail, like a removed hidraw node.
+ 	std::atomic<bool> streaming{true};  //!< Sends input reports.
+ 	std::atomic<bool> sensors_on{true}; //!< Stopped by the zero and quiesce commands.
++	std::atomic<int> drop_enables{0};   //!< This many enable commands get lost.
+ 
+ 	/*!
+ 	 * Delays in ms of the copies of the reply to a firmware command: empty loses
+@@ -177,7 +178,11 @@ fake_write(struct os_hid_device *dev, const uint8_t *data, size_t size)
+ 		c.sensors_on = false;
+ 	}
+ 	if (size >= 7 && data[0] == 0x06 && data[1] == 0x03 && !c.asleep) {
+-		c.sensors_on = true;
++		if (c.drop_enables > 0) {
++			c.drop_enables--;
++		} else {
++			c.sensors_on = true;
++		}
+ 	}
+ 	if (fw && !c.asleep) {
+ 		fake_fw_reply(c, data);

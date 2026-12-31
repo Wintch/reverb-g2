@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 21:01:30 -0300
+Subject: [PATCH 160/160] d/wmr: Open the sensors again when the headset drops
+ off the bus
+
+Powering the panel up can make the whole headset re-enumerate. The handle opened
+before it is dead from then on, the reading thread gave up after ten errors, and
+the head coasted on its last velocity, over 1 km in 80 seconds. Wait for the device after
+the activation, and open it again whenever its reads keep failing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_hmd.c | 98 +++++++++++++++++++++++++++++------
+ src/xrt/drivers/wmr/wmr_hmd.h |  3 +-
+ 2 files changed, 82 insertions(+), 19 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_hmd.c b/src/xrt/drivers/wmr/wmr_hmd.c
+index 0e2703a6a..4e2769973 100644
+--- a/src/xrt/drivers/wmr/wmr_hmd.c
++++ b/src/xrt/drivers/wmr/wmr_hmd.c
+@@ -542,6 +542,11 @@ hololens_handle_sensors(struct wmr_hmd *wh, const unsigned char *buffer, int siz
+ 	}
+ }
+ 
++#ifdef XRT_OS_LINUX
++static bool
++hololens_sensors_reopen(struct wmr_hmd *wh);
++#endif
++
+ static bool
+ hololens_sensors_read_packets(struct wmr_hmd *wh)
+ {
+@@ -565,11 +570,21 @@ hololens_sensors_read_packets(struct wmr_hmd *wh)
+ 		// even though the device itself stays enumerated and healthy (seen live
+ 		// 2026-08-13: one -1, tracking frozen for the rest of the session, device
+ 		// still on the bus). Tolerate a bounded run of consecutive failures
+-		// instead, same shape as the Bluetooth controller tunnel
+-		// (wmr_bt_controller.c). Unlike the companion device this feed is
+-		// load-bearing for tracking, so warn loudly and give up after a bound
+-		// rather than tolerating forever.
++		// instead, then open the device again.
+ 		wh->hololens_consecutive_read_errors++;
++#ifdef XRT_OS_LINUX
++		// The handle of a device that re-enumerated never works again. Giving up on it left the
++		// head coasting on its last velocity, hundreds of meters in a minute.
++		if (wh->hololens_consecutive_read_errors % 10 == 0) {
++			if (wh->hololens_consecutive_read_errors == 10) {
++				WMR_ERROR(wh, "Lost the Hololens Sensors device, looking for it again");
++			}
++			if (!hololens_sensors_reopen(wh)) {
++				os_nanosleep(U_TIME_1MS_IN_NS * 100);
++			}
++			return true;
++		}
++#else
+ 		if (wh->hololens_consecutive_read_errors >= 10) {
+ 			WMR_ERROR(wh,
+ 			          "Error reading from Hololens Sensors device: %d consecutive read errors, "
+@@ -577,9 +592,12 @@ hololens_sensors_read_packets(struct wmr_hmd *wh)
+ 			          wh->hololens_consecutive_read_errors, size);
+ 			return false;
+ 		}
+-		WMR_WARN(wh,
+-		         "Error reading from Hololens Sensors device (%d in a row). Call to os_hid_read returned %i",
+-		         wh->hololens_consecutive_read_errors, size);
++#endif
++		if (wh->hololens_consecutive_read_errors < 10) {
++			WMR_WARN(wh,
++			         "Error reading from Hololens Sensors device (%d in a row). Call to os_hid_read returned %i",
++			         wh->hololens_consecutive_read_errors, size);
++		}
+ 		// The healthy path is paced by the blocking 100ms os_hid_read above, but a
+ 		// dead fd makes poll() return POLLNVAL instantly -- this sleep keeps the
+ 		// failure path from busy-spinning until the bound trips.
+@@ -702,11 +720,14 @@ control_ipd_value_decode(struct wmr_hmd *wh, const unsigned char *buffer, int si
+  * drivers hold pointers into, which is a much larger hammer than reading one sysfs attribute.
+  */
+ static bool
+-companion_find_hidraw_path(struct wmr_hmd *wh, char *out_path, size_t out_path_len)
++find_hidraw_path(uint16_t vid, uint16_t pid, int interface, char *out_path, size_t out_path_len)
+ {
+ 	char want[64];
+ 	// Format used by the HID core in uevent: bus:vendor:product, e.g. 0003:000003F0:00000580.
+-	snprintf(want, sizeof(want), "HID_ID=0003:%08X:%08X", wh->companion_vid, wh->companion_pid);
++	snprintf(want, sizeof(want), "HID_ID=0003:%08X:%08X", vid, pid);
++
++	char want_interface[16];
++	snprintf(want_interface, sizeof(want_interface), ":1.%d/", interface);
+ 
+ 	DIR *dir = opendir("/sys/class/hidraw");
+ 	if (dir == NULL) {
+@@ -745,14 +766,13 @@ companion_find_hidraw_path(struct wmr_hmd *wh, char *out_path, size_t out_path_l
+ 		char dev_path[PATH_MAX];
+ 		snprintf(dev_path, sizeof(dev_path), "/dev/%s", ent->d_name);
+ 
+-		// A VID/PID can carry several HID interfaces. The companion's control interface is
+-		// USB interface 0 (see wmr_create_headset), so prefer the node whose sysfs path
+-		// goes through a ":1.0" interface directory, and only fall back to a bare VID/PID
+-		// match if none of them says so.
++		// A VID/PID can carry several HID interfaces, so prefer the node whose sysfs path goes
++		// through the wanted interface's directory (the numbers are in wmr_create_headset), and
++		// only fall back to a bare VID/PID match if none of them says so.
+ 		char link[PATH_MAX];
+ 		snprintf(link, sizeof(link), "/sys/class/hidraw/%s/device", ent->d_name);
+ 		char real[PATH_MAX];
+-		if (realpath(link, real) != NULL && strstr(real, ":1.0/") != NULL) {
++		if (realpath(link, real) != NULL && strstr(real, want_interface) != NULL) {
+ 			snprintf(out_path, out_path_len, "%s", dev_path);
+ 			found = true;
+ 			break;
+@@ -771,6 +791,38 @@ companion_find_hidraw_path(struct wmr_hmd *wh, char *out_path, size_t out_path_l
+ 	return found;
+ }
+ 
++/*!
++ * Opens the Hololens Sensors device again after it dropped off the bus, and turns its IMU on.
++ */
++static bool
++hololens_sensors_reopen(struct wmr_hmd *wh)
++{
++	char path[PATH_MAX];
++	struct os_hid_device *fresh = NULL;
++	if (!find_hidraw_path(MICROSOFT_VID, HOLOLENS_SENSORS_PID, 2, path, sizeof(path)) ||
++	    os_hid_open_hidraw(path, &fresh) != 0 || fresh == NULL) {
++		return false;
++	}
++
++	// The device comes back with its IMU off.
++	if (os_hid_write(fresh, hololens_sensors_imu_on, sizeof(hololens_sensors_imu_on)) <= 0) {
++		os_hid_destroy(fresh);
++		return false;
++	}
++
++	os_mutex_lock(&wh->hid_lock);
++	struct os_hid_device *stale = wh->hid_hololens_sensors_dev;
++	wh->hid_hololens_sensors_dev = fresh;
++	os_mutex_unlock(&wh->hid_lock);
++	if (stale != NULL) {
++		os_hid_destroy(stale);
++	}
++
++	wh->hololens_consecutive_read_errors = 0;
++	WMR_INFO(wh, "Hololens Sensors device opened again on %s, IMU on", path);
++	return true;
++}
++
+ /*!
+  * Try once to replace the dead companion handle with a fresh one.
+  *
+@@ -783,7 +835,7 @@ wmr_hmd_companion_reconnect(struct wmr_hmd *wh)
+ 	char path[PATH_MAX];
+ 	int64_t f0 = os_monotonic_get_ns(); // T244: time the scan and the open separately (one 3.0 s
+ 	                                     // stall in 75 reconnects was left unexplained by the loop instrument)
+-	bool present = companion_find_hidraw_path(wh, path, sizeof(path));
++	bool present = find_hidraw_path(wh->companion_vid, wh->companion_pid, 0, path, sizeof(path));
+ 	int64_t f1 = os_monotonic_get_ns();
+ 	if (f1 - f0 > 20 * U_TIME_1MS_IN_NS) {
+ 		WMR_WARN(wh, "reconnect: hidraw scan took %.1f ms (present=%d)", (double)(f1 - f0) / 1e6, present);
+@@ -1175,10 +1227,22 @@ hololens_sensors_enable_imu(struct wmr_hmd *wh)
+ 	int size = os_hid_write(wh->hid_hololens_sensors_dev, hololens_sensors_imu_on, sizeof(hololens_sensors_imu_on));
+ 	os_mutex_unlock(&wh->hid_lock);
+ 
+-	if (size <= 0) {
+-		WMR_ERROR(wh, "Error writing to device");
++	if (size > 0) {
+ 		return;
+ 	}
++
++#ifdef XRT_OS_LINUX
++	// Powering the panel up can make the whole headset drop off the bus for a moment. The camera
++	// is opened right after this, so wait here for the device to be back.
++	WMR_WARN(wh, "Hololens Sensors device gone after the activation, waiting for it");
++	for (int i = 0; i < 50; i++) {
++		if (hololens_sensors_reopen(wh)) {
++			return;
++		}
++		os_nanosleep(U_TIME_1MS_IN_NS * 100);
++	}
++#endif
++	WMR_ERROR(wh, "Error writing to device");
+ }
+ 
+ // The HID argument is evaluated INSIDE the lock on purpose: hid_control_dev can be swapped
+diff --git a/src/xrt/drivers/wmr/wmr_hmd.h b/src/xrt/drivers/wmr/wmr_hmd.h
+index 928ab8f66..6a11a507e 100644
+--- a/src/xrt/drivers/wmr/wmr_hmd.h
++++ b/src/xrt/drivers/wmr/wmr_hmd.h
+@@ -102,8 +102,7 @@ struct wmr_hmd
+ 
+ 	/*!
+ 	 * Consecutive os_hid_read() failures on hid_hololens_sensors_dev, reset on
+-	 * any successful read. Bounds how long a transient hiccup is tolerated
+-	 * before giving up on the IMU/SLAM/controller-tunnel feed for good.
++	 * any successful read. Past a bound the device is opened again.
+ 	 */
+ 	int hololens_consecutive_read_errors;
+ 
+-- 
+2.47.3
+

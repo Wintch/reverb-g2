@@ -1,0 +1,240 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:32:18 -0300
+Subject: [PATCH] base: Let a recenter also set the floor
+
+The floor of the stage is a fixed 1.6 m under the point where tracking
+started, so a headset picked up from a table puts the player too high.
+With XRT_RECENTER_HEAD_HEIGHT (meters) a recenter also moves the stage, to
+have the head over its center at that height. Off by default. This works
+for native OpenXR games too, which a recenter in the OpenVR layer does not
+reach.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/base/b_space_overseer.c |  31 ++++++++
+ tests/CMakeLists.txt            |   2 +
+ tests/tests_recenter_height.cpp | 135 ++++++++++++++++++++++++++++++++
+ 3 files changed, 168 insertions(+)
+ create mode 100644 tests/tests_recenter_height.cpp
+
+diff --git a/src/xrt/base/b_space_overseer.c b/src/xrt/base/b_space_overseer.c
+index 310b74e2f..b9ecccfaa 100644
+--- a/src/xrt/base/b_space_overseer.c
++++ b/src/xrt/base/b_space_overseer.c
+@@ -19,6 +19,7 @@
+ #include "math/m_space.h"
+ 
+ #include "util/u_misc.h"
++#include "util/u_debug.h"
+ #include "util/u_hashmap.h"
+ #include "util/u_logging.h"
+ #include "util/u_pretty_print.h"
+@@ -1000,9 +1001,30 @@ recenter_local_spaces(struct xrt_space_overseer *xso)
+ 	local_floor_offset.position.x = rel.pose.position.x;
+ 	local_floor_offset.position.z = rel.pose.position.z;
+ 
++	/*
++	 * The floor is only right if the headset was at the nominal height when tracking started. With
++	 * XRT_RECENTER_HEAD_HEIGHT (meters) the stage moves as well, to have the head over its center at
++	 * that height.
++	 */
++	struct u_space *ustage = u_space(xso->semantic.stage);
++	const float head_height_m = debug_get_float_option("XRT_RECENTER_HEAD_HEIGHT", 0.0f);
++	bool move_stage = head_height_m >= 0.5f && head_height_m <= 2.5f && ustage != NULL &&
++	                  ustage->next == uparent && space_is_offset_compatible(ustage);
++	struct xrt_pose stage_offset = rel.pose;
++	if (move_stage) {
++		stage_offset.position.y -= head_height_m;
++		local_offset.position.y = rel.pose.position.y;
++		local_floor_offset.position.y = stage_offset.position.y;
++	}
++
+ 	// Update the offsets.
+ 	update_offset_write_locked(ulocal, &local_offset);
+ 	update_offset_write_locked(ulocal_floor, &local_floor_offset);
++	if (move_stage) {
++		update_offset_write_locked(ustage, &stage_offset);
++		U_LOG_I("Recentered: head at %.2f m over the floor (was %.2f m over the root)", head_height_m,
++		        rel.pose.position.y);
++	}
+ 
+ 	// Push the events.
+ 	union xrt_session_event xse = XRT_STRUCT_INIT;
+@@ -1027,6 +1049,15 @@ recenter_local_spaces(struct xrt_space_overseer *xso)
+ 		U_LOG_E("Failed to push event LOCAL_FLOOR!");
+ 	}
+ 
++	// Event for the stage space.
++	if (move_stage) {
++		xse.ref_change.ref_type = XRT_SPACE_REFERENCE_TYPE_STAGE;
++		xret = xrt_session_event_sink_push(uso->broadcast, &xse);
++		if (xret != XRT_SUCCESS) {
++			U_LOG_E("Failed to push event STAGE!");
++		}
++	}
++
+ 	pthread_rwlock_unlock(&uso->lock);
+ 
+ 	return XRT_SUCCESS;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 4361f69bd..21db28c5b 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -19,6 +19,7 @@ set(tests
+     tests_quat_change_of_basis
+     tests_quat_swing_twist
+     tests_rational
++    tests_recenter_height
+     tests_relation_chain
+     tests_imu_3dof
+     tests_vector
+@@ -74,6 +75,7 @@ target_link_libraries(tests_lowpass_float PRIVATE aux_math)
+ target_link_libraries(tests_lowpass_integer PRIVATE aux_math)
+ target_link_libraries(tests_quatexpmap PRIVATE aux_math)
+ target_link_libraries(tests_rational PRIVATE aux_math)
++target_link_libraries(tests_recenter_height PRIVATE base aux_util aux_math aux_os xrt-interfaces)
+ target_link_libraries(tests_relation_chain PRIVATE aux_math)
+ target_link_libraries(tests_pose PRIVATE aux_math)
+ target_link_libraries(tests_quat_change_of_basis PRIVATE aux_math)
+diff --git a/tests/tests_recenter_height.cpp b/tests/tests_recenter_height.cpp
+new file mode 100644
+index 000000000..079e6d197
+--- /dev/null
++++ b/tests/tests_recenter_height.cpp
+@@ -0,0 +1,135 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief Recentering with and without XRT_RECENTER_HEAD_HEIGHT.
++ */
++
++#include "catch_amalgamated.hpp"
++
++#include "xrt/xrt_device.h"
++#include "xrt/xrt_session.h"
++#include "xrt/xrt_space.h"
++#include "math/m_api.h"
++#include "os/os_time.h"
++#include "util/u_device.h"
++#include "b_space_overseer.h"
++
++#include <cmath>
++#include <cstdlib>
++#include <vector>
++
++using Catch::Approx;
++
++namespace {
++
++xrt_pose head_pose;
++std::vector<xrt_reference_space_type> changed;
++
++xrt_result_t
++get_head(xrt_device *, xrt_input_name, int64_t, xrt_space_relation *out)
++{
++	*out = XRT_STRUCT_INIT;
++	out->pose = head_pose;
++	out->relation_flags = (xrt_space_relation_flags)XRT_SPACE_RELATION_BITMASK_ALL;
++	return XRT_SUCCESS;
++}
++
++xrt_result_t
++push_event(xrt_session_event_sink *, const xrt_session_event *xse)
++{
++	changed.push_back(xse->ref_change.ref_type);
++	return XRT_SUCCESS;
++}
++
++//! A headset picked up from a table: 65 cm above and half a meter beside where tracking started, turned.
++struct Rig
++{
++	xrt_session_event_sink sink{};
++	xrt_device *head = nullptr;
++	xrt_space_overseer *xso = nullptr;
++
++	explicit Rig(const char *height)
++	{
++		if (height != nullptr) {
++			setenv("XRT_RECENTER_HEAD_HEIGHT", height, 1);
++		} else {
++			unsetenv("XRT_RECENTER_HEAD_HEIGHT");
++		}
++		changed.clear();
++		sink.push_event = push_event;
++		head = (xrt_device *)u_device_allocate(U_DEVICE_ALLOC_TRACKING_NONE, sizeof(xrt_device), 1, 0);
++		head->inputs[0].name = XRT_INPUT_GENERIC_HEAD_POSE;
++		head->get_tracked_pose = get_head;
++		head->tracking_origin->initial_offset.position.y = 1.6f;
++		head_pose.position = {0.5f, 0.65f, -0.3f};
++		math_quat_from_angle_vector(2.4f, &up, &head_pose.orientation);
++
++		xrt_pose local = XRT_POSE_IDENTITY;
++		local.position.y = 1.6f;
++		b_space_overseer *uso = b_space_overseer_create(&sink);
++		b_space_overseer_legacy_setup(uso, &head, 1, head, &local, false, false);
++		xso = (xrt_space_overseer *)uso;
++	}
++
++	~Rig()
++	{
++		xrt_space_overseer_destroy(&xso);
++		u_device_free(head);
++		unsetenv("XRT_RECENTER_HEAD_HEIGHT");
++	}
++
++	xrt_pose
++	in(xrt_space *space)
++	{
++		xrt_pose identity = XRT_POSE_IDENTITY;
++		xrt_space_relation rel{};
++		xrt_space_overseer_locate_space(xso, space, &identity, os_monotonic_get_ns(), xso->semantic.view,
++		                                &identity, &rel);
++		return rel.pose;
++	}
++
++	xrt_vec3 up{0, 1, 0};
++};
++
++void
++check_centered(const xrt_pose &p, float height)
++{
++	CHECK(p.position.x == Approx(0).margin(1e-4));
++	CHECK(p.position.y == Approx(height).margin(1e-4));
++	CHECK(p.position.z == Approx(0).margin(1e-4));
++	CHECK(std::fabs(p.orientation.w) == Approx(1).margin(1e-4));
++}
++
++} // namespace
++
++TEST_CASE("Recenter leaves the floor alone by default")
++{
++	const char *height = GENERATE((const char *)nullptr, "0", "165", "nonsense");
++	Rig rig(height);
++	xrt_pose before = rig.in(rig.xso->semantic.stage);
++	REQUIRE(before.position.y == Approx(2.25f));
++
++	REQUIRE(xrt_space_overseer_recenter_local_spaces(rig.xso) == XRT_SUCCESS);
++	xrt_pose stage = rig.in(rig.xso->semantic.stage);
++	CHECK(stage.position.x == Approx(before.position.x));
++	CHECK(stage.position.y == Approx(2.25f));
++	check_centered(rig.in(rig.xso->semantic.local), 0.65f);
++	check_centered(rig.in(rig.xso->semantic.local_floor), 2.25f);
++	CHECK(changed.size() == 2);
++}
++
++TEST_CASE("Recenter puts the head at the given height over the center of the stage")
++{
++	Rig rig("1.65");
++	// Twice: the second one starts from moved spaces.
++	for (int i = 0; i < 2; i++) {
++		REQUIRE(xrt_space_overseer_recenter_local_spaces(rig.xso) == XRT_SUCCESS);
++		check_centered(rig.in(rig.xso->semantic.stage), 1.65f);
++		check_centered(rig.in(rig.xso->semantic.local), 0.0f);
++		check_centered(rig.in(rig.xso->semantic.local_floor), 1.65f);
++		head_pose.position = {-1.0f, 0.2f, 0.7f};
++	}
++	CHECK(changed.size() == 6);
++	CHECK(changed[2] == XRT_SPACE_REFERENCE_TYPE_STAGE);
++}

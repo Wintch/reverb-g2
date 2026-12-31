@@ -1,0 +1,584 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 04:42:57 -0300
+Subject: [PATCH] d/wmr: Forget a lost controller's positions, and finish the
+ locking of the position output
+
+- On disconnect clear both histories, the velocity, the filter and the IMU ring,
+  and store no late solve: after reconnecting, WMR_CONSTELLATION_HOLD_MS could
+  report where the controller was before the outage.
+- On disconnect also drop the solve yaw lock. The fusion heading is not known
+  after an outage, and with WMR_CONSTELLATION_YAW_PRIOR_DEG a stale lock would
+  reject the solves that could correct it (from reading the code, not seen).
+- WMR_CONTROLLER_PRIOR_VELOCITY no longer shifts the prior once the newest solve
+  is older than WMR_CONSTELLATION_MAX_AGE_MS.
+- The newest sample time and count were written by every camera thread without a
+  lock (found with ThreadSanitizer).
+- Add tests for hold, bridge, prior, long gaps and disconnect.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c |  79 ++++++++---
+ src/xrt/drivers/wmr/wmr_controller_base.h |   2 +
+ tests/CMakeLists.txt                      |   5 +-
+ tests/tests_wmr_output.cpp                | 155 ++++++++++++++++++++++
+ tests/tests_wmr_output_shim.c             | 113 ++++++++++++++++
+ tests/tests_wmr_output_shim.h             |  51 +++++++
+ 6 files changed, 385 insertions(+), 20 deletions(-)
+ create mode 100644 tests/tests_wmr_output.cpp
+ create mode 100644 tests/tests_wmr_output_shim.c
+ create mode 100644 tests/tests_wmr_output_shim.h
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 2323318d5..34d4a857a 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -1254,7 +1254,11 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	// environment-backed option.
+ 	const int64_t WMR_CONSTELLATION_MAX_SAMPLE_AGE_NS =
+ 	    (int64_t)debug_get_num_option_wmr_constellation_max_age_ms() * 1000000;
+-	int64_t constellation_sample_age_ns = at_timestamp_ns - wcb->constellation.last_timestamp_ns;
++	os_mutex_lock(&wcb->constellation.output_lock);
++	const uint64_t sample_count = wcb->constellation.sample_count;
++	const int64_t last_sample_ns = wcb->constellation.last_timestamp_ns;
++	os_mutex_unlock(&wcb->constellation.output_lock);
++	int64_t constellation_sample_age_ns = at_timestamp_ns - last_sample_ns;
+ 	if (constellation_sample_age_ns < 0) {
+ 		constellation_sample_age_ns = -constellation_sample_age_ns;
+ 	}
+@@ -1264,7 +1268,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	// past and recent" check let a frozen, stale sample pass as fresh for 6+ seconds straight because
+ 	// the negative delta was trivially less than the threshold. Treat "suspiciously far in either
+ 	// direction" as equally stale.
+-	if (wcb->constellation.tracker != NULL && wcb->constellation.sample_count > 0 &&
++	if (wcb->constellation.tracker != NULL && sample_count > 0 &&
+ 	    constellation_sample_age_ns < WMR_CONSTELLATION_MAX_SAMPLE_AGE_NS) {
+ 		struct xrt_space_relation constellation_relation = XRT_SPACE_RELATION_ZERO;
+ 		output_history_get(wcb, at_timestamp_ns, &constellation_relation);
+@@ -1279,7 +1283,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 			    relation.relation_flags | XRT_SPACE_RELATION_POSITION_VALID_BIT |
+ 			    XRT_SPACE_RELATION_POSITION_TRACKED_BIT);
+ 		}
+-	} else if (wcb->constellation.tracker != NULL && wcb->constellation.sample_count > 0 &&
++	} else if (wcb->constellation.tracker != NULL && sample_count > 0 &&
+ 	           constellation_sample_age_ns <
+ 	               (int64_t)debug_get_num_option_wmr_constellation_hold_ms() * U_TIME_1MS_IN_NS) {
+ 		// Lost: stay where it was last reported. With a horizon set that includes the capped
+@@ -1451,21 +1455,24 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	// count instead; sample_count > 0 still keeps it quiet until there is something to report.
+ 	static uint64_t get_tracked_pose_call_count = 0;
+ 	++get_tracked_pose_call_count;
+-	if (wcb->constellation.sample_count > 0 && get_tracked_pose_call_count % 90 == 0) {
++	if (sample_count > 0 && get_tracked_pose_call_count % 90 == 0) {
+ 		bool pos_tracked = (out_relation->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
+ 		WMR_INFO(wcb,
+ 		        "get_tracked_pose: pos=(%.3f, %.3f, %.3f) position_tracked=%s at_ts=%lld "
+ 		        "last_sample_ts=%lld delta_ms=%.1f sample_count=%llu",
+ 		        out_relation->pose.position.x, out_relation->pose.position.y,
+ 		        out_relation->pose.position.z, pos_tracked ? "yes" : "no (placeholder)",
+-		        (long long)at_timestamp_ns, (long long)wcb->constellation.last_timestamp_ns,
+-		        (double)(at_timestamp_ns - wcb->constellation.last_timestamp_ns) / 1e6,
+-		        (unsigned long long)wcb->constellation.sample_count);
++		        (long long)at_timestamp_ns, (long long)last_sample_ns,
++		        (double)(at_timestamp_ns - last_sample_ns) / 1e6,
++		        (unsigned long long)sample_count);
+ 	}
+ 
+ 	return XRT_SUCCESS;
+ }
+ 
++static void
++output_set_connected(struct wmr_controller_base *wcb, bool connected);
++
+ void
+ wmr_controller_base_set_connected(struct wmr_controller_base *wcb, bool connected)
+ {
+@@ -1475,7 +1482,11 @@ wmr_controller_base_set_connected(struct wmr_controller_base *wcb, bool connecte
+ 		// Do not integrate the whole outage as one step when samples come back.
+ 		wcb->fusion.state = M_IMU_3DOF_STATE_START;
+ 		U_ZERO(&wcb->last_angular_velocity);
++		// The controller can be turned around while it is gone, so the heading is no longer
++		// known. Still locked, the yaw prior would reject every solve after the outage.
++		wcb->constellation.solve_yaw_locked = false;
+ 	}
++	output_set_connected(wcb, connected);
+ 	os_mutex_unlock(&wcb->data_lock);
+ }
+ 
+@@ -1951,11 +1962,11 @@ apply_solve_yaw_correction(struct wmr_controller_base *wcb,
+ 		heading_csv_write(wcb, &row, yaw_error_rad, 0.0f, false);
+ 		return;
+ 	}
+-	// T223 (2026-08-19, docs/58): this is the ONLY place solve_yaw_locked is ever written, and
+-	// there is no code path anywhere that clears it back to false once set -- the distrust-window
+-	// return just above skips learning from a sample without touching the flag. So the lock is
+-	// monotonic for the life of this device object (i.e. for the session, since wcb is allocated
+-	// fresh per launch): "locked" means "has ever converged", not "is currently converged". That
++	// T223 (2026-08-19, docs/58): this is the ONLY place solve_yaw_locked is set, and only
++	// wmr_controller_base_set_connected clears it, when the controller is lost. The distrust-window
++	// return just above skips learning from a sample without touching the flag. So while the
++	// controller stays connected the lock is monotonic: "locked" means "has ever converged", not
++	// "is currently converged". That
+ 	// was itself unverifiable before this patch -- T223 found 3900 accepted corrections and ZERO
+ 	// WMR_CONSTELLATION_YAW_PRIOR_DEG rejections in the same worn session and could not tell
+ 	// whether the prior gate was silently declining to engage (lock never formed) or engaging and
+@@ -2034,6 +2045,29 @@ output_motion_reset_locked(struct wmr_controller_base *wcb)
+ 	wcb->constellation.output_velocity_valid = false;
+ }
+ 
++/*!
++ * On disconnect, forget every position: neither WMR_CONSTELLATION_HOLD_MS nor the tracker's prior
++ * may bring back where the controller was before the outage. Caller holds data_lock.
++ */
++static void
++output_set_connected(struct wmr_controller_base *wcb, bool connected)
++{
++	os_mutex_lock(&wcb->constellation.output_lock);
++	wcb->constellation.output_disconnected = !connected;
++	if (!connected) {
++		if (wcb->constellation.relation_history != NULL) {
++			m_relation_history_clear(wcb->constellation.relation_history);
++		}
++		if (wcb->constellation.output_history != NULL) {
++			m_relation_history_clear(wcb->constellation.output_history);
++		}
++		output_motion_reset_locked(wcb);
++		U_ZERO(&wcb->constellation.imu_ring);
++		wcb->constellation.bridge_held_for_ns = 0;
++	}
++	os_mutex_unlock(&wcb->constellation.output_lock);
++}
++
+ /*!
+  * Feeds wmr_controller_base.constellation.output_history: filtered position (if enabled) and, with a
+  * horizon set, the velocity estimated from consecutive solves. Caller holds output_lock.
+@@ -2361,14 +2395,18 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	};
+ 	// Each camera has its own fast and slow thread and they all deliver here.
+ 	os_mutex_lock(&wcb->constellation.output_lock);
+-	m_relation_history_push(wcb->constellation.relation_history, &relation, sample->timestamp_ns);
+-	output_history_push_locked(wcb, &relation, sample->timestamp_ns);
+-	os_mutex_unlock(&wcb->constellation.output_lock);
++	// A solve from a camera frame taken before the connection was lost can still arrive after it.
++	if (!wcb->constellation.output_disconnected) {
++		m_relation_history_push(wcb->constellation.relation_history, &relation, sample->timestamp_ns);
++		output_history_push_locked(wcb, &relation, sample->timestamp_ns);
++	}
+ 
+ 	wcb->constellation.last_pose = sample->pose;
+ 	wcb->constellation.last_timestamp_ns = sample->timestamp_ns;
+ 	wcb->constellation.last_metrics = sample->metrics;
+ 	wcb->constellation.sample_count++;
++	const uint64_t stored_count = wcb->constellation.sample_count;
++	os_mutex_unlock(&wcb->constellation.output_lock);
+ 
+ 	// MEASUREMENT 2026-08-12: how far apart are the constellation solve's orientation and the IMU
+ 	// fusion's? The solve is bistable on this headset (two clusters 0.19 m apart for a motionless
+@@ -2380,7 +2418,7 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	// different frames entirely (the LED model is in the controller's calibration frame, the fusion
+ 	// in the IMU's, which has its own pose inside that model). Resolving that fixed transform from
+ 	// the factory calibration is what an IMU-backed prior needs first; it is NOT a drop-in.
+-	if (wcb->constellation.sample_count % 15 == 0) {
++	if (stored_count % 15 == 0) {
+ 		struct xrt_quat imu_rot;
+ 		os_mutex_lock(&wcb->data_lock);
+ 		imu_rot = wcb->fusion.rot;
+@@ -2438,11 +2476,11 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	}
+ 
+ 	// Throttled to ~2/s at 30fps so this is readable in the log without needing the debug GUI.
+-	if (wcb->constellation.sample_count % 15 == 0) {
++	if (stored_count % 15 == 0) {
+ 		WMR_INFO(wcb,
+ 		        "constellation sample #%llu: pos=(%.3f, %.3f, %.3f) matched_blobs=%u "
+ 		        "visible_leds=%u reproj_err_px=%.2f",
+-		        (unsigned long long)wcb->constellation.sample_count, sample->pose.position.x,
++		        (unsigned long long)stored_count, sample->pose.position.x,
+ 		        sample->pose.position.y, sample->pose.position.z, sample->metrics.matched_blob_count,
+ 		        sample->metrics.visible_led_count, sample->metrics.reprojection_error);
+ 	}
+@@ -2483,7 +2521,10 @@ constellation_tracking_source_get_tracked_pose(struct t_constellation_tracker_tr
+ 		struct xrt_vec3 v = wcb->constellation.output_velocity;
+ 		int64_t newest_ns = wcb->constellation.output_last_ts_ns;
+ 		os_mutex_unlock(&wcb->constellation.output_lock);
+-		if (valid && newest_ns != 0 && when_ns > newest_ns) {
++		// Not after a long gap: by then the velocity says nothing about where the hand is, and
++		// the plain last position is the better place to search.
++		const int64_t max_gap_ns = (int64_t)debug_get_num_option_wmr_constellation_max_age_ms() * U_TIME_1MS_IN_NS;
++		if (valid && newest_ns != 0 && when_ns > newest_ns && when_ns - newest_ns < max_gap_ns) {
+ 			int64_t ahead_ns = when_ns - newest_ns;
+ 			if (debug_get_num_option_wmr_controller_imu_bridge_ms() > 0) {
+ 				// Same carry-on as the output path, so a reacquisition after a gap is
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index 1b8c65c8e..b82fc7810 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -225,6 +225,8 @@ struct wmr_controller_base
+ 		//! wmr_controller_base::data_lock when both are needed, never before it.
+ 		struct os_mutex output_lock;
+ 		struct m_filter_euro_vec3 pos_filter;
++		//! Set while the connection has lost the controller, no solve is stored then.
++		bool output_disconnected;
+ 		//! Newest sample in @ref output_history and the velocity estimated up to it.
+ 		int64_t output_last_ts_ns;
+ 		struct xrt_vec3 output_last_pos;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 6790d6c68..da98dee8f 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -26,7 +26,7 @@ set(tests
+     tests_vec3_angle
+ 	)
+ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+-	list(APPEND tests tests_wmr_bt tests_wmr_builder)
++	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_output)
+ endif()
+ if(XRT_HAVE_D3D11)
+ 	list(APPEND tests tests_aux_d3d_d3d11 tests_comp_client_d3d11)
+@@ -82,6 +82,9 @@ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+ 	target_include_directories(tests_wmr_bt PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_include_directories(tests_wmr_builder PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_sources(tests_wmr_builder PRIVATE tests_wmr_builder_shim.c)
++	target_sources(tests_wmr_output PRIVATE tests_wmr_output_shim.c)
++	target_link_libraries(tests_wmr_output PRIVATE drv_wmr drv_includes xrt-interfaces xrt-external-cjson)
++	target_include_directories(tests_wmr_output PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_link_libraries(
+ 		tests_wmr_builder PRIVATE drv_includes xrt-interfaces xrt-external-cjson
+ 		)
+diff --git a/tests/tests_wmr_output.cpp b/tests/tests_wmr_output.cpp
+new file mode 100644
+index 000000000..5e2c65a0b
+--- /dev/null
++++ b/tests/tests_wmr_output.cpp
+@@ -0,0 +1,155 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Controller position output: hold, filter, prediction, IMU bridge and disconnects.
++ */
++
++#include "tests_wmr_output_shim.h"
++
++#include "catch_amalgamated.hpp"
++
++#include <atomic>
++#include <cstdlib>
++#include <thread>
++
++
++static constexpr int64_t MS = 1000 * 1000;
++static constexpr int64_t T0 = 1000 * 1000 * MS;
++
++//! The options are read once per process, so every test runs with all of them on.
++static const bool options_set = [] {
++	setenv("WMR_CONSTELLATION_HOLD_MS", "600000", 1);
++	setenv("WMR_CONSTELLATION_GRAVITY_GATE_DEG", "0", 1);
++	setenv("WMR_CONSTELLATION_POS_FILTER", "1000", 1); // Practically no lag.
++	setenv("WMR_CONTROLLER_POS_HORIZON_MS", "50", 1);
++	setenv("WMR_CONTROLLER_PRIOR_VELOCITY", "1", 1);
++	setenv("WMR_CONTROLLER_IMU_BRIDGE_MS", "250", 1);
++	setenv("WMR_CONTROLLER_IMU_TIME_OFFSET_MS", "0", 1);
++	return true;
++}();
++
++//! 1 m/s along x for 200 ms with solves every 10 ms, IMU every 5 ms until @p imu_until_ms.
++static void
++move(struct tests_wmr_output *t, int imu_until_ms)
++{
++	for (int ms = 0; ms <= imu_until_ms; ms += 5) {
++		tests_wmr_output_imu(t, T0 + ms * MS, 0.0f);
++		if (ms <= 200 && ms % 10 == 0) {
++			tests_wmr_output_solve(t, T0 + ms * MS, ms / 1000.0f);
++		}
++	}
++}
++
++TEST_CASE("wmr controller output carries on for the bridge and holds there")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	move(t, 500);
++
++	auto at_100 = tests_wmr_output_get(t, T0 + 300 * MS);
++	CHECK(at_100.tracked);
++	CHECK(at_100.x == Catch::Approx(0.3f).margin(0.01));
++
++	float held = 0.2f + 0.25f;
++	CHECK(tests_wmr_output_get(t, T0 + 460 * MS).x == Catch::Approx(held).margin(0.01));
++
++	// Stale: valid, not tracked, and no step back.
++	auto stale = tests_wmr_output_get(t, T0 + 900 * MS);
++	CHECK(stale.valid);
++	CHECK_FALSE(stale.tracked);
++	CHECK(stale.x == Catch::Approx(held).margin(0.01));
++
++	// Long after the IMU ring has wrapped.
++	for (int ms = 505; ms < 6000; ms += 5) {
++		tests_wmr_output_imu(t, T0 + ms * MS, 3.0f);
++	}
++	CHECK(tests_wmr_output_get(t, T0 + 6000 * MS).x == Catch::Approx(held).margin(0.01));
++	tests_wmr_output_destroy(t);
++}
++
++TEST_CASE("wmr controller prior follows the velocity only across short gaps")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	move(t, 260);
++
++	CHECK(tests_wmr_output_prior(t, T0 + 250 * MS).x == Catch::Approx(0.25f).margin(0.01));
++	CHECK(tests_wmr_output_prior(t, T0 + 5000 * MS).x == Catch::Approx(0.2f).margin(0.01));
++	tests_wmr_output_destroy(t);
++}
++
++TEST_CASE("wmr controller velocity restarts after a long gap")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	move(t, 200);
++
++	tests_wmr_output_solve(t, T0 + 2000 * MS, -0.3f);
++	CHECK(tests_wmr_output_get(t, T0 + 2000 * MS).x == Catch::Approx(-0.3f).margin(0.001));
++	CHECK(tests_wmr_output_get(t, T0 + 2040 * MS).x == Catch::Approx(-0.3f).margin(0.001));
++	tests_wmr_output_destroy(t);
++}
++
++TEST_CASE("wmr controller that is disconnected has no pose and forgets its position")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	move(t, 260);
++	tests_wmr_output_set_yaw_locked(t, true);
++
++	tests_wmr_output_set_connected(t, false);
++	auto gone = tests_wmr_output_get(t, T0 + 270 * MS);
++	CHECK_FALSE(gone.valid);
++	CHECK_FALSE(gone.orientation_valid);
++	CHECK_FALSE(tests_wmr_output_get(t, T0 + 2000 * MS).valid);
++	CHECK_FALSE(tests_wmr_output_yaw_locked(t));
++
++	// A late solve from before the loss is not stored.
++	tests_wmr_output_solve(t, T0 + 280 * MS, 0.9f);
++	CHECK_FALSE(tests_wmr_output_prior(t, T0 + 300 * MS).valid);
++
++	// Back, but not seen by a camera yet: no position from before the outage.
++	tests_wmr_output_set_connected(t, true);
++	auto back = tests_wmr_output_get(t, T0 + 3000 * MS);
++	CHECK_FALSE(back.valid);
++	CHECK(back.orientation_valid);
++
++	tests_wmr_output_solve(t, T0 + 3100 * MS, -0.1f);
++	CHECK(tests_wmr_output_get(t, T0 + 3100 * MS).x == Catch::Approx(-0.1f).margin(0.001));
++	tests_wmr_output_destroy(t);
++}
++
++TEST_CASE("wmr controller output survives concurrent solves, IMU, reads and disconnects")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	std::atomic<bool> run{true};
++	std::atomic<int64_t> now{T0};
++
++	auto solver = [&](float x) {
++		while (run) {
++			tests_wmr_output_solve(t, now.fetch_add(MS), x);
++		}
++	};
++	std::thread a(solver, 0.1f);
++	std::thread b(solver, 0.2f);
++	std::thread imu([&] {
++		while (run) {
++			tests_wmr_output_imu(t, now.fetch_add(MS), 1.0f);
++		}
++	});
++	std::thread reader([&] {
++		while (run) {
++			tests_wmr_output_get(t, now + 20 * MS);
++			tests_wmr_output_get(t, now + 2000 * MS);
++			tests_wmr_output_prior(t, now + 5 * MS);
++		}
++	});
++
++	for (int i = 0; i < 200; i++) {
++		tests_wmr_output_set_connected(t, i % 2 == 0);
++		std::this_thread::sleep_for(std::chrono::milliseconds(5));
++	}
++	run = false;
++	a.join();
++	b.join();
++	imu.join();
++	reader.join();
++	tests_wmr_output_destroy(t);
++}
+diff --git a/tests/tests_wmr_output_shim.c b/tests/tests_wmr_output_shim.c
+new file mode 100644
+index 000000000..37131dd99
+--- /dev/null
++++ b/tests/tests_wmr_output_shim.c
+@@ -0,0 +1,113 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Builds the real WMR controller code, to reach its static functions.
++ */
++
++#include "../src/xrt/drivers/wmr/wmr_controller_base.c"
++
++#include "tests_wmr_output_shim.h"
++
++
++struct tests_wmr_output
++{
++	struct wmr_controller_base wcb;
++};
++
++struct tests_wmr_output *
++tests_wmr_output_create(void)
++{
++	struct tests_wmr_output *t = U_TYPED_CALLOC(struct tests_wmr_output);
++	struct wmr_controller_base *wcb = &t->wcb;
++
++	wcb->base.device_type = XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER;
++	os_mutex_init(&wcb->data_lock);
++	os_mutex_init(&wcb->constellation.output_lock);
++	wcb->fusion.rot.w = 1.0f;
++	// Only compared against NULL by the code under test.
++	wcb->constellation.tracker = (struct t_constellation_tracker *)t;
++	m_relation_history_create(&wcb->constellation.relation_history);
++	m_relation_history_create(&wcb->constellation.output_history);
++	output_motion_reset_locked(wcb);
++
++	return t;
++}
++
++void
++tests_wmr_output_destroy(struct tests_wmr_output *t)
++{
++	struct wmr_controller_base *wcb = &t->wcb;
++
++	m_relation_history_destroy(&wcb->constellation.relation_history);
++	m_relation_history_destroy(&wcb->constellation.output_history);
++	os_mutex_destroy(&wcb->constellation.output_lock);
++	os_mutex_destroy(&wcb->data_lock);
++	free(t);
++}
++
++void
++tests_wmr_output_solve(struct tests_wmr_output *t, int64_t ts_ns, float x)
++{
++	struct t_constellation_tracker_sample sample = {
++	    .timestamp_ns = ts_ns,
++	    .pose = {{0, 0, 0, 1}, {x, 1.0f, -0.5f}},
++	};
++	constellation_sample_store(&t->wcb.constellation.device, &sample);
++}
++
++void
++tests_wmr_output_imu(struct tests_wmr_output *t, int64_t host_ns, float accel_x)
++{
++	struct xrt_vec3 accel = {accel_x, (float)MATH_GRAVITY_M_S2, 0};
++
++	os_mutex_lock(&t->wcb.data_lock);
++	t->wcb.last_imu_timestamp_ns = host_ns;
++	wmr_controller_base_push_bridge_imu(&t->wcb, host_ns, &accel, &t->wcb.fusion.rot);
++	os_mutex_unlock(&t->wcb.data_lock);
++}
++
++static struct tests_wmr_output_pose
++to_pose(const struct xrt_space_relation *r)
++{
++	return (struct tests_wmr_output_pose){
++	    .valid = (r->relation_flags & XRT_SPACE_RELATION_POSITION_VALID_BIT) != 0,
++	    .tracked = (r->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0,
++	    .orientation_valid = (r->relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) != 0,
++	    .x = r->pose.position.x,
++	};
++}
++
++struct tests_wmr_output_pose
++tests_wmr_output_get(struct tests_wmr_output *t, int64_t at_ns)
++{
++	struct xrt_space_relation r = XRT_SPACE_RELATION_ZERO;
++	wmr_controller_base_get_tracked_pose(&t->wcb.base, XRT_INPUT_G2_CONTROLLER_GRIP_POSE, at_ns, &r);
++	return to_pose(&r);
++}
++
++struct tests_wmr_output_pose
++tests_wmr_output_prior(struct tests_wmr_output *t, int64_t when_ns)
++{
++	struct xrt_space_relation r = XRT_SPACE_RELATION_ZERO;
++	constellation_tracking_source_get_tracked_pose(&t->wcb.constellation.tracking_source, when_ns, &r);
++	return to_pose(&r);
++}
++
++void
++tests_wmr_output_set_connected(struct tests_wmr_output *t, bool connected)
++{
++	wmr_controller_base_set_connected(&t->wcb, connected);
++}
++
++void
++tests_wmr_output_set_yaw_locked(struct tests_wmr_output *t, bool locked)
++{
++	t->wcb.constellation.solve_yaw_locked = locked;
++}
++
++bool
++tests_wmr_output_yaw_locked(struct tests_wmr_output *t)
++{
++	return t->wcb.constellation.solve_yaw_locked;
++}
+diff --git a/tests/tests_wmr_output_shim.h b/tests/tests_wmr_output_shim.h
+new file mode 100644
+index 000000000..e4507508b
+--- /dev/null
++++ b/tests/tests_wmr_output_shim.h
+@@ -0,0 +1,51 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  C entry points to drive the WMR controller position output.
++ */
++
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct tests_wmr_output;
++
++struct tests_wmr_output_pose
++{
++	bool valid;
++	bool tracked;
++	bool orientation_valid;
++	float x;
++};
++
++struct tests_wmr_output *
++tests_wmr_output_create(void);
++void
++tests_wmr_output_destroy(struct tests_wmr_output *t);
++//! A solve at (x, 1, -0.5).
++void
++tests_wmr_output_solve(struct tests_wmr_output *t, int64_t ts_ns, float x);
++//! A level IMU sample with a world acceleration along x.
++void
++tests_wmr_output_imu(struct tests_wmr_output *t, int64_t host_ns, float accel_x);
++struct tests_wmr_output_pose
++tests_wmr_output_get(struct tests_wmr_output *t, int64_t at_ns);
++//! Where the tracker's prior puts the controller.
++struct tests_wmr_output_pose
++tests_wmr_output_prior(struct tests_wmr_output *t, int64_t when_ns);
++void
++tests_wmr_output_set_connected(struct tests_wmr_output *t, bool connected);
++void
++tests_wmr_output_set_yaw_locked(struct tests_wmr_output *t, bool locked);
++bool
++tests_wmr_output_yaw_locked(struct tests_wmr_output *t);
++
++#ifdef __cplusplus
++}
++#endif

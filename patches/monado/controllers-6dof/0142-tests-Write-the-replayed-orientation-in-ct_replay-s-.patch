@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 17:39:24 -0300
+Subject: [PATCH] tests: Write the replayed orientation in ct_replay's CSV
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/ct_replay.cpp | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/tests/ct_replay.cpp b/tests/ct_replay.cpp
+index 2d444fd5b..772ad6a5e 100644
+--- a/tests/ct_replay.cpp
++++ b/tests/ct_replay.cpp
+@@ -497,7 +497,7 @@ main(int argc, char **argv)
+ 	}
+ 	fprintf(out,
+ 	        "sample,t_ns,camera,device,blobs,found,path,delivered,x,y,z,matched,reproj_px,live_found,live_x,"
+-	        "live_y,live_z,live_matched,live_reproj_px,dist_m,fast_us,slow_us\n");
++	        "live_y,live_z,live_matched,live_reproj_px,dist_m,fast_us,slow_us,qx,qy,qz,qw\n");
+ 
+ 	int64_t tilt_period = 0;
+ 	std::vector<uint32_t> delivered_total(devices.size());
+@@ -578,7 +578,13 @@ main(int argc, char **argv)
+ 				fprintf(out, "%.4f", std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) +
+ 				                               (a.z - b.z) * (a.z - b.z)));
+ 			}
+-			fprintf(out, ",%.1f,%.1f\n", (t1 - t0) / 1e3, (t2 - t1) / 1e3);
++			fprintf(out, ",%.1f,%.1f", (t1 - t0) / 1e3, (t2 - t1) / 1e3);
++			if (r.found) {
++				const xrt_quat &q = r.world.orientation;
++				fprintf(out, ",%.6f,%.6f,%.6f,%.6f\n", q.x, q.y, q.z, q.w);
++			} else {
++				fprintf(out, ",,,,\n");
++			}
+ 		}
+ 	}
+ 	fclose(out);

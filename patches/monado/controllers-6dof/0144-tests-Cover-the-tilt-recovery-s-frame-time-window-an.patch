@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 17:07:51 -0300
+Subject: [PATCH] tests: Cover the tilt recovery's frame, time, window and
+ radius limits
+
+Removing any of these checks left the tests passing.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ tests/tests_wmr_tilt_recovery.cpp | 97 +++++++++++++++++++++++++++++++
+ 1 file changed, 97 insertions(+)
+
+diff --git a/tests/tests_wmr_tilt_recovery.cpp b/tests/tests_wmr_tilt_recovery.cpp
+index 31627ab06..a5b77765c 100644
+--- a/tests/tests_wmr_tilt_recovery.cpp
++++ b/tests/tests_wmr_tilt_recovery.cpp
+@@ -198,3 +198,100 @@ TEST_CASE("tilt recovery remembers the fusion by time, and corrects what it reme
+ 	CHECK_FALSE(wmr_tilt_recovery_fusion_at(&r, 100 * MS, &q));
+ 	CHECK_FALSE(wmr_tilt_recovery_fusion_at(&r, 2100 * 5 * MS, &q));
+ }
++
++namespace {
++
++//! One solve at @p ms of a level hand, @p deg off in the fusion's tilt. True if it gave a correction.
++bool
++level_solve(wmr_tilt_recovery &r, int64_t ms, float deg, uint32_t camera, xrt_quat *out_c = nullptr)
++{
++	xrt_quat fusion = rot(deg, 1, 0, 0), solve = XRT_QUAT_IDENTITY, c;
++	bool ret = wmr_tilt_recovery_rejected(&r, ms * MS, &fusion, &solve, camera, 7, 0.5f, MAX_DEG, &c);
++	if (ret && out_c != nullptr) {
++		*out_c = c;
++	}
++	return ret;
++}
++
++} // namespace
++
++TEST_CASE("tilt recovery counts camera frames, not solves")
++{
++	wmr_tilt_recovery r = {};
++	wmr_tilt_recovery_accepted(&r, 1000 * MS);
++	for (int f = 0; f < WMR_TILT_RECOVERY_MIN_FRAMES - 1; f++) {
++		for (uint32_t cam = 0; cam < 4; cam++) {
++			CHECK_FALSE(level_solve(r, 2000 + f * 60, 22.f, cam));
++		}
++	}
++	bool corrected = level_solve(r, 2000 + 7 * 60, 22.f, 0);
++	corrected = level_solve(r, 2000 + 7 * 60, 22.f, 1) || corrected;
++	CHECK(corrected);
++}
++
++TEST_CASE("tilt recovery needs the solves to cover some time")
++{
++	wmr_tilt_recovery r = {};
++	wmr_tilt_recovery_accepted(&r, 1000 * MS);
++	for (int f = 0; f < 15; f++) {
++		CHECK_FALSE(level_solve(r, 2000 + f * 20, 22.f, f % 2));
++	}
++}
++
++TEST_CASE("tilt recovery forgets solves older than the window")
++{
++	wmr_tilt_recovery r = {};
++	wmr_tilt_recovery_accepted(&r, 1000 * MS);
++	for (int f = 0; f < 4; f++) {
++		CHECK_FALSE(level_solve(r, 2000 + f * 100, 22.f, f % 2));
++	}
++	for (int f = 0; f < 4; f++) {
++		CHECK_FALSE(level_solve(r, 4000 + f * 100, 22.f, f % 2));
++	}
++}
++
++TEST_CASE("tilt recovery corrects by the agreeing solves only")
++{
++	wmr_tilt_recovery r = {};
++	wmr_tilt_recovery_accepted(&r, 1000 * MS);
++	xrt_quat c = XRT_QUAT_IDENTITY;
++	bool corrected = false;
++	for (int f = 0; f < 20 && !corrected; f++) {
++		corrected = level_solve(r, 2000 + f * 50, f % 5 == 4 ? 34.f : 22.f, f % 2, &c);
++	}
++	REQUIRE(corrected);
++	CHECK(tilt_between_deg(mul(c, rot(22.f, 1, 0, 0)), XRT_QUAT_IDENTITY) < 0.5f);
++}
++
++TEST_CASE("tilt recovery waits between two corrections")
++{
++	wmr_tilt_recovery r = {};
++	wmr_tilt_recovery_accepted(&r, 1000 * MS);
++	int64_t last = 0;
++	int corrections = 0;
++	for (int64_t ms = 2000; ms < 9000; ms += 50) {
++		if (level_solve(r, ms, 22.f, (ms / 50) % 2)) {
++			if (corrections++ > 0) {
++				CHECK(ms - last >= WMR_TILT_RECOVERY_COOLDOWN_MS);
++			}
++			last = ms;
++		}
++	}
++	CHECK(corrections > 1);
++}
++
++TEST_CASE("tilt recovery corrects the remembered fusion too")
++{
++	wmr_tilt_recovery r = {};
++	wmr_tilt_recovery_accepted(&r, 1000 * MS);
++	const xrt_quat wrong = rot(22.f, 1, 0, 0);
++	bool corrected = false;
++	for (int f = 0; f < 20 && !corrected; f++) {
++		wmr_tilt_recovery_push_fusion(&r, (2000 + f * 50) * MS, &wrong);
++		corrected = level_solve(r, 2000 + f * 50, 22.f, f % 2);
++	}
++	REQUIRE(corrected);
++	xrt_quat q;
++	REQUIRE(wmr_tilt_recovery_fusion_at(&r, 2000 * MS, &q));
++	CHECK(tilt_between_deg(q, XRT_QUAT_IDENTITY) < 0.5f);
++}

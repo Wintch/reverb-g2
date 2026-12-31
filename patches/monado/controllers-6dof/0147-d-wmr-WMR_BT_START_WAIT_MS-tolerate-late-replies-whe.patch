@@ -1,0 +1,1364 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:59:25 -0300
+Subject: [PATCH] d/wmr: WMR_BT_START_WAIT_MS: tolerate late replies when
+ starting a controller
+
+On a weak Bluetooth link single firmware replies took up to 2.1 s and some
+never came. The start gave up after 8 tries of 250 ms, the session ran without
+that hand and the controller was left with its sensors stopped.
+
+With WMR_BT_START_WAIT_MS above 0, for Bluetooth controllers:
+
+- A reply is matched to its request (command, block, remaining bytes) and
+  taken whenever it arrives. The request is resent with a timeout growing from
+  250 ms to 2 s, only a deadline ends the wait.
+- A failed attempt turns the sensors back on.
+- If the controller has not started after the given time the device is created
+  anyway, inactive and untracked. A thread of its own keeps trying, the read
+  thread hands it the replies, and the device comes alive and registers with
+  the constellation tracker once it succeeds.
+
+A paired controller that has no hidraw node at service start still gets no
+device. Unset, the start is unchanged. Tested against a fake HID device only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_bt_controller.c   |  46 ++-
+ src/xrt/drivers/wmr/wmr_bt_controller.h   |   1 +
+ src/xrt/drivers/wmr/wmr_controller_base.c | 439 ++++++++++++++++++++--
+ src/xrt/drivers/wmr/wmr_controller_base.h |  51 +++
+ tests/CMakeLists.txt                      |   5 +-
+ tests/tests_wmr_start.cpp                 | 297 +++++++++++++++
+ tests/tests_wmr_start_shim.c              |  80 ++++
+ tests/tests_wmr_start_shim.h              |  31 ++
+ tests/wmr_fake_hid.hpp                    |  46 ++-
+ 9 files changed, 946 insertions(+), 50 deletions(-)
+ create mode 100644 tests/tests_wmr_start.cpp
+ create mode 100644 tests/tests_wmr_start_shim.c
+ create mode 100644 tests/tests_wmr_start_shim.h
+
+diff --git a/src/xrt/drivers/wmr/wmr_bt_controller.c b/src/xrt/drivers/wmr/wmr_bt_controller.c
+index 2043bc599..0717ce637 100644
+--- a/src/xrt/drivers/wmr/wmr_bt_controller.c
++++ b/src/xrt/drivers/wmr/wmr_bt_controller.c
+@@ -112,8 +112,10 @@ set_output(struct xrt_device *xdev, enum xrt_output_name name, const struct xrt_
+ 		duration_ns = WMR_BT_HAPTIC_MAX_DURATION_NS;
+ 	}
+ 
++	bool pending = wmr_controller_base_start_pending(wcb);
++
+ 	os_mutex_lock(&conn->hid_lock);
+-	if (conn->controller_hid == NULL || !(amplitude > 0.01f)) {
++	if (conn->controller_hid == NULL || pending || !(amplitude > 0.01f)) {
+ 		conn->haptics.intensity = 0;
+ 	} else {
+ 		int intensity = (int)((amplitude < 1.0f ? amplitude : 1.0f) * 100.0f + 0.5f);
+@@ -190,7 +192,10 @@ try_reopen(struct wmr_bt_connection *conn)
+ 	os_mutex_unlock(&conn->hid_lock);
+ 
+ 	conn->consecutive_read_errors = 0;
+-	send_enable(conn);
++	// A pending start turns the sensors on itself.
++	if (!wmr_controller_base_start_pending(conn->base.wcb)) {
++		send_enable(conn);
++	}
+ }
+ 
+ static bool
+@@ -240,8 +245,13 @@ read_packets(struct wmr_bt_connection *conn)
+ 	struct wmr_controller_connection *wcc = (struct wmr_controller_connection *)conn;
+ 	wmr_controller_connection_receive_bytes(wcc, now_ns, buffer, size);
+ 
++	bool pending = wmr_controller_base_start_pending(conn->base.wcb);
++
+ 	// Back only once it streams again, opening the node is not enough.
+-	if (conn->lost && buffer[0] == WMR_MOTION_CONTROLLER_STATUS_MSG) {
++	if (buffer[0] == WMR_MOTION_CONTROLLER_STATUS_MSG && !pending) {
++		conn->confirm_stream = false;
++	}
++	if (conn->lost && buffer[0] == WMR_MOTION_CONTROLLER_STATUS_MSG && !pending) {
+ 		conn->lost = false;
+ 		wmr_controller_base_set_connected(conn->base.wcb, true);
+ 		WMR_INFO(conn, "%s: Bluetooth device is back", conn->base.wcb->base.str);
+@@ -253,7 +263,7 @@ read_packets(struct wmr_bt_connection *conn)
+ 	// from the read loop instead (>=20 Hz packet rate, the command is rate-limited internally
+ 	// and does nothing unless the env option is set, so default behaviour is unchanged).
+ 	struct wmr_controller_base *wcb = conn->base.wcb;
+-	if (wcb != NULL) {
++	if (wcb != NULL && !pending) {
+ 		wmr_controller_base_send_led_pulse_if_due(&wcb->base);
+ 	}
+ 
+@@ -304,11 +314,15 @@ wmr_bt_connection_run_thread(void *ptr)
+ 		} else {
+ 			keep_going = read_packets(conn);
+ 
+-			os_mutex_lock(&conn->hid_lock);
+-			haptics_pulse_if_due_locked(conn);
+-			os_mutex_unlock(&conn->hid_lock);
++			// Without haptics the read thread does not wait for writers.
++			if (conn->haptics_enabled) {
++				os_mutex_lock(&conn->hid_lock);
++				haptics_pulse_if_due_locked(conn);
++				os_mutex_unlock(&conn->hid_lock);
++			}
+ 
+-			if (conn->lost && conn->controller_hid != NULL &&
++			if ((conn->lost || conn->confirm_stream) && conn->controller_hid != NULL &&
++			    !wmr_controller_base_start_pending(conn->base.wcb) &&
+ 			    (uint64_t)os_monotonic_get_ns() - conn->last_enable_ns > WMR_BT_ENABLE_INTERVAL_NS) {
+ 				send_enable(conn);
+ 			}
+@@ -441,6 +455,8 @@ wmr_bt_controller_create(struct os_hid_device *controller_hid,
+ 	conn->base.send_bytes = send_bytes;
+ 	conn->base.read_sync = read_sync;
+ 	conn->base.disconnect = wmr_bt_connection_destroy;
++	// Unset or 0 keeps the plain start, which gives up after 2 s without replies.
++	conn->base.start_wait_ms = (int)CLAMP(debug_get_num_option("WMR_BT_START_WAIT_MS", 0), 0, 60000);
+ 
+ 	int ret = 0;
+ 
+@@ -480,6 +496,15 @@ wmr_bt_controller_create(struct os_hid_device *controller_hid,
+ 		xdev->set_output = set_output;
+ 	}
+ 
++	if (wcb->start.enabled) {
++		// The writes are not acknowledged: repeat the enables until reports arrive.
++		conn->confirm_stream = true;
++		conn->last_enable_ns = os_monotonic_get_ns();
++		// A pending start connects the device the same way a lost one comes back.
++		conn->lost = wmr_controller_base_start_pending(wcb);
++		conn->open_failure_logged = false;
++	}
++
+ 	// Hand over controller device to reading thread.
+ 	ret = os_thread_helper_start(&conn->controller_thread, wmr_bt_connection_run_thread, conn);
+ 	if (ret != 0) {
+@@ -488,5 +513,10 @@ wmr_bt_controller_create(struct os_hid_device *controller_hid,
+ 		return NULL;
+ 	}
+ 
++	if (!wmr_controller_base_start_in_background(wcb)) {
++		xrt_device_destroy(&xdev);
++		return NULL;
++	}
++
+ 	return xdev;
+ }
+diff --git a/src/xrt/drivers/wmr/wmr_bt_controller.h b/src/xrt/drivers/wmr/wmr_bt_controller.h
+index 749b67ab6..95fb16f08 100644
+--- a/src/xrt/drivers/wmr/wmr_bt_controller.h
++++ b/src/xrt/drivers/wmr/wmr_bt_controller.h
+@@ -72,6 +72,7 @@ struct wmr_bt_connection
+ 	//! @{
+ 	bool lost;
+ 	bool open_failure_logged;
++	bool confirm_stream; //!< Resend the enables until the first report.
+ 	uint64_t last_enable_ns;
+ 	//! @}
+ 
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 476b8d6f2..874c9c028 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -289,12 +289,45 @@ DEBUG_GET_ONCE_BOOL_OPTION(wmr_controller_haptics, "WMR_CONTROLLER_HAPTICS", fal
+ 	} while (0);
+ 
+ 
++static bool
++run_start_sequence(struct wmr_controller_base *wcb);
++static bool
++attempt_start(struct wmr_controller_base *wcb);
++static bool
++register_with_tracker(struct wmr_controller_base *wcb, struct t_constellation_tracker *tracker);
++
+ static inline struct wmr_controller_base *
+ wmr_controller_base(struct xrt_device *p)
+ {
+ 	return (struct wmr_controller_base *)p;
+ }
+ 
++//! Hand a firmware reply to a pending start, from the connection's read thread.
++static bool
++start_push_reply(struct wmr_controller_base *wcb, const uint8_t *buffer, uint32_t buf_size)
++{
++	if (buf_size > sizeof(wcb->start.replies[0].buf) || !wmr_controller_base_start_pending(wcb)) {
++		return false;
++	}
++
++	const uint32_t cap = ARRAY_SIZE(wcb->start.replies);
++
++	os_mutex_lock(&wcb->start.lock);
++	if (wcb->start.reply_count == cap) {
++		// Full, drop the oldest one.
++		wcb->start.reply_head = (wcb->start.reply_head + 1) % cap;
++		wcb->start.reply_count--;
++	}
++	uint32_t i = (wcb->start.reply_head + wcb->start.reply_count++) % cap;
++	memcpy(wcb->start.replies[i].buf, buffer, buf_size);
++	wcb->start.replies[i].size = buf_size;
++	os_mutex_unlock(&wcb->start.lock);
++
++	os_semaphore_release(&wcb->start.wake);
++
++	return true;
++}
++
+ static void
+ receive_bytes(struct wmr_controller_base *wcb, uint64_t time_ns, uint8_t *buffer, uint32_t buf_size)
+ {
+@@ -307,7 +340,9 @@ receive_bytes(struct wmr_controller_base *wcb, uint64_t time_ns, uint8_t *buffer
+ 	case WMR_MOTION_CONTROLLER_STATUS_MSG:
+ 		os_mutex_lock(&wcb->data_lock);
+ 		// Note: skipping msg type byte
+-		bool b = wcb->handle_input_packet(wcb, time_ns, &buffer[1], (size_t)buf_size - 1);
++		// Nothing can be parsed before a pending start has read the calibration.
++		bool b = wcb->start.pending ||
++		         wcb->handle_input_packet(wcb, time_ns, &buffer[1], (size_t)buf_size - 1);
+ 		os_mutex_unlock(&wcb->data_lock);
+ 
+ 		if (!b) {
+@@ -318,7 +353,12 @@ receive_bytes(struct wmr_controller_base *wcb, uint64_t time_ns, uint8_t *buffer
+ 		}
+ 
+ 		break;
+-	default: WMR_DEBUG(wcb, "WMR Controller: Unknown message type: %02x, size: %i", buffer[0], buf_size); break;
++	default:
++		if (wcb->start.enabled && start_push_reply(wcb, buffer, buf_size)) {
++			break;
++		}
++		WMR_DEBUG(wcb, "WMR Controller: Unknown message type: %02x, size: %i", buffer[0], buf_size);
++		break;
+ 	}
+ 
+ 	return;
+@@ -399,6 +439,138 @@ wmr_controller_send_fw_cmd(struct wmr_controller_base *wcb,
+ 	return -ETIMEDOUT;
+ }
+ 
++/*
++ *
++ * Tolerant start: a reply is matched to its request and taken whenever it arrives,
++ * the request is resent with a growing timeout, and only a deadline ends the wait.
++ *
++ */
++
++#define WMR_START_REPLY_TIMEOUT_MIN_MS 250
++#define WMR_START_REPLY_TIMEOUT_MAX_MS 2000
++//! A background attempt ends after this long without a single reply.
++#define WMR_START_STALL_NS ((int64_t)10 * U_TIME_1S_IN_NS)
++//! Pause between background attempts, doubled up to the maximum. Late replies of
++//! the previous attempt have arrived by the end of it and are thrown away.
++#define WMR_START_RETRY_MIN_NS ((int64_t)2 * U_TIME_1S_IN_NS)
++#define WMR_START_RETRY_MAX_NS ((int64_t)10 * U_TIME_1S_IN_NS)
++
++static bool
++start_aborted(struct wmr_controller_base *wcb)
++{
++	os_mutex_lock(&wcb->start.lock);
++	bool abort = wcb->start.abort;
++	os_mutex_unlock(&wcb->start.lock);
++	return abort;
++}
++
++//! Next report, 0 if none came in time, -1 if the connection fails.
++static int
++start_recv(struct wmr_controller_base *wcb, uint8_t *buffer, uint32_t buf_size, int timeout_ms)
++{
++	if (!wcb->start.in_background) {
++		return wmr_controller_read_sync(wcb, buffer, buf_size, timeout_ms);
++	}
++
++	for (int pass = 0; pass < 2; pass++) {
++		int size = 0;
++
++		os_mutex_lock(&wcb->start.lock);
++		if (wcb->start.reply_count > 0) {
++			uint32_t i = wcb->start.reply_head;
++			size = (int)MIN(wcb->start.replies[i].size, buf_size);
++			memcpy(buffer, wcb->start.replies[i].buf, size);
++			wcb->start.reply_head = (i + 1) % ARRAY_SIZE(wcb->start.replies);
++			wcb->start.reply_count--;
++		}
++		os_mutex_unlock(&wcb->start.lock);
++
++		if (size > 0 || pass > 0) {
++			return size;
++		}
++		os_semaphore_wait(&wcb->start.wake, (uint64_t)timeout_ms * U_TIME_1MS_IN_NS);
++	}
++
++	return 0;
++}
++
++//! Is @p r, of @p size bytes, an answer to @p fw_cmd?
++static bool
++fw_reply_matches(const struct wmr_controller_fw_cmd *fw_cmd,
++                 unsigned char response_code,
++                 const struct wmr_controller_fw_cmd_response *r,
++                 int size)
++{
++	if (size != (int)sizeof(r->buf) || r->buf[0] != response_code ||
++	    r->response.cmd_id_echo != fw_cmd->cmd.cmd_id) {
++		return false;
++	}
++	if (fw_cmd->cmd.cmd_id != 0x02) {
++		return true;
++	}
++
++	// A block read: the request says how many bytes remain, 0xffffffff for the first one.
++	uint32_t addr = __le32_to_cpu(fw_cmd->cmd.addr);
++	return r->response.block_id_echo == fw_cmd->cmd.block_id && r->response.len <= sizeof(r->response.data) &&
++	       (addr == 0xffffffff || __le32_to_cpu(r->response.blk_remain) + r->response.len == addr);
++}
++
++static int
++wmr_controller_send_fw_cmd_patient(struct wmr_controller_base *wcb,
++                                   const struct wmr_controller_fw_cmd *fw_cmd,
++                                   unsigned char response_code,
++                                   struct wmr_controller_fw_cmd_response *response)
++{
++	int64_t sent_ns = 0;
++	int sends = 0;
++
++	while (!start_aborted(wcb) && (int64_t)os_monotonic_get_ns() < wcb->start.deadline_ns) {
++		wcb->start.sent = true;
++		if (!wmr_controller_send_bytes(wcb, fw_cmd->buf, sizeof(fw_cmd->buf))) {
++			return -1;
++		}
++		sent_ns = os_monotonic_get_ns();
++		sends++;
++
++		int64_t resend_ns = sent_ns + (int64_t)wcb->start.reply_timeout_ms * U_TIME_1MS_IN_NS;
++		resend_ns = MIN(resend_ns, wcb->start.deadline_ns);
++
++		int64_t now_ns = sent_ns;
++		while (now_ns < resend_ns && !start_aborted(wcb)) {
++			int left_ms = (int)((resend_ns - now_ns) / U_TIME_1MS_IN_NS) + 1;
++			int size = start_recv(wcb, response->buf, sizeof(response->buf), left_ms);
++			if (size < 0) {
++				return -1;
++			}
++			now_ns = os_monotonic_get_ns();
++
++			// Input reports and replies to earlier requests are skipped.
++			if (!fw_reply_matches(fw_cmd, response_code, response, size)) {
++				continue;
++			}
++
++			// After a resend the reply may belong to either copy, keep the longer timeout.
++			if (sends == 1) {
++				int64_t ms = 2 * (now_ns - sent_ns) / U_TIME_1MS_IN_NS;
++				wcb->start.reply_timeout_ms =
++				    (int)CLAMP(ms, WMR_START_REPLY_TIMEOUT_MIN_MS, WMR_START_REPLY_TIMEOUT_MAX_MS);
++			}
++			if (wcb->start.in_background) {
++				wcb->start.deadline_ns = now_ns + WMR_START_STALL_NS;
++			}
++
++			response->response.blk_remain = __le32_to_cpu(response->response.blk_remain);
++			return size;
++		}
++
++		wcb->start.reply_timeout_ms = MIN(2 * wcb->start.reply_timeout_ms, WMR_START_REPLY_TIMEOUT_MAX_MS);
++		WMR_DEBUG(wcb, "No reply to fw cmd after %d sends, next timeout %d ms", sends,
++		          wcb->start.reply_timeout_ms);
++	}
++
++	return -ETIMEDOUT;
++}
++
+ /* Firmware commands ride the same HID stream as the HMD IMU and both controllers' input
+  * packets on the tunnelled (headset-radio) transport, so a single command can easily lose
+  * its reply to foreign traffic. One lost reply used to fail the whole controller for the
+@@ -414,6 +586,10 @@ wmr_controller_send_fw_cmd_retry(struct wmr_controller_base *wcb,
+ 	/* Linear backoff between attempts; no sleep after the final one. */
+ 	const int64_t backoff_step_ns = U_TIME_1MS_IN_NS * 20;
+ 
++	if (wcb->start.enabled) {
++		return wmr_controller_send_fw_cmd_patient(wcb, fw_cmd, response_code, response);
++	}
++
+ 	int ret = -1;
+ 	for (int i = 0; i < attempts; i++) {
+ 		ret = wmr_controller_send_fw_cmd(wcb, fw_cmd, response_code, response);
+@@ -999,7 +1175,7 @@ wmr_controller_base_set_output(struct xrt_device *xdev, enum xrt_output_name nam
+ 		return XRT_ERROR_OUTPUT_UNSUPPORTED;
+ 	}
+ 
+-	if (!debug_get_bool_option_wmr_controller_haptics()) {
++	if (!debug_get_bool_option_wmr_controller_haptics() || wmr_controller_base_start_pending(wcb)) {
+ 		// Feature off (default): resolve the binding cleanly -- an app that probes for
+ 		// haptic support, or that always fires a pulse on some event, shouldn't see an
+ 		// error just because this prototype is disabled -- but never touch the wire.
+@@ -1286,6 +1462,8 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	const uint64_t sample_count = wcb->constellation.sample_count;
+ 	const int64_t last_sample_ns = wcb->constellation.last_timestamp_ns;
+ 	const uint64_t call_count = ++wcb->constellation.tracked_pose_calls;
++	// Read here, a late start registers while poses are already queried.
++	const bool has_tracker = wcb->constellation.tracker != NULL;
+ 	os_mutex_unlock(&wcb->constellation.output_lock);
+ 	int64_t constellation_sample_age_ns = at_timestamp_ns - last_sample_ns;
+ 	if (constellation_sample_age_ns < 0) {
+@@ -1297,7 +1475,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	// past and recent" check let a frozen, stale sample pass as fresh for 6+ seconds straight because
+ 	// the negative delta was trivially less than the threshold. Treat "suspiciously far in either
+ 	// direction" as equally stale.
+-	if (wcb->constellation.tracker != NULL && sample_count > 0 &&
++	if (has_tracker && sample_count > 0 &&
+ 	    constellation_sample_age_ns < WMR_CONSTELLATION_MAX_SAMPLE_AGE_NS) {
+ 		struct xrt_space_relation constellation_relation = XRT_SPACE_RELATION_ZERO;
+ 		output_history_get(wcb, at_timestamp_ns, &constellation_relation);
+@@ -1312,7 +1490,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 			    relation.relation_flags | XRT_SPACE_RELATION_POSITION_VALID_BIT |
+ 			    XRT_SPACE_RELATION_POSITION_TRACKED_BIT);
+ 		}
+-	} else if (wcb->constellation.tracker != NULL && sample_count > 0 &&
++	} else if (has_tracker && sample_count > 0 &&
+ 	           constellation_sample_age_ns <
+ 	               (int64_t)debug_get_num_option_wmr_constellation_hold_ms() * U_TIME_1MS_IN_NS) {
+ 		// Lost: stay where it was last reported. With a horizon set that includes the capped
+@@ -1540,6 +1718,17 @@ wmr_controller_base_deinit(struct wmr_controller_base *wcb)
+ {
+ 	DRV_TRACE_MARKER();
+ 
++	// Before anything it uses goes away.
++	if (wcb->start.thread_started) {
++		os_mutex_lock(&wcb->start.lock);
++		wcb->start.abort = true;
++		os_mutex_unlock(&wcb->start.lock);
++		os_semaphore_release(&wcb->start.wake);
++		os_thread_join(&wcb->start.thread);
++		os_thread_destroy(&wcb->start.thread);
++		wcb->start.thread_started = false;
++	}
++
+ 	if (wcb->constellation.tracker != NULL) {
+ 		t_constellation_tracker_remove_device(wcb->constellation.tracker, wcb->constellation.device_id);
+ 	}
+@@ -1564,6 +1753,12 @@ wmr_controller_base_deinit(struct wmr_controller_base *wcb)
+ 	m_relation_history_destroy(&wcb->constellation.relation_history);
+ 	m_relation_history_destroy(&wcb->constellation.output_history);
+ 
++	// After the disconnect, the read thread queues replies there.
++	if (wcb->start.enabled) {
++		os_semaphore_destroy(&wcb->start.wake);
++		os_mutex_destroy(&wcb->start.lock);
++	}
++
+ 	os_mutex_destroy(&wcb->conn_lock);
+ 	os_mutex_destroy(&wcb->data_lock);
+ 	os_mutex_destroy(&wcb->constellation.output_lock);
+@@ -1720,6 +1915,43 @@ wmr_controller_base_init(struct wmr_controller_base *wcb,
+ 
+ 	u_var_add_root(wcb, wcb->base.str, true);
+ 
++	if (conn->start_wait_ms <= 0) {
++		return run_start_sequence(wcb);
++	}
++
++	if (os_mutex_init(&wcb->start.lock) != 0 || os_semaphore_init(&wcb->start.wake, 0) != 0) {
++		WMR_ERROR(wcb, "WMR Controller: Failed to init the start state!");
++		return false;
++	}
++	wcb->start.enabled = true;
++	wcb->start.reply_timeout_ms = WMR_START_REPLY_TIMEOUT_MIN_MS;
++	wcb->start.deadline_ns = os_monotonic_get_ns() + (int64_t)conn->start_wait_ms * U_TIME_1MS_IN_NS;
++
++	if (!attempt_start(wcb)) {
++		WMR_WARN(wcb, "%s: not started after %d ms, it stays inactive until it answers",
++		         wcb->base.device_type == XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER ? "left" : "right",
++		         conn->start_wait_ms);
++		wcb->start.pending = true;
++		wmr_controller_base_set_connected(wcb, false);
++	}
++
++	return true;
++}
++
++//! Status reports and IMU on.
++static void
++send_sensors_on(struct wmr_controller_base *wcb)
++{
++	const unsigned char wmr_controller_status_enable_cmd[64] = {0x06, 0x03, 0x01, 0x00, 0x02};
++	wmr_controller_send_bytes(wcb, wmr_controller_status_enable_cmd, sizeof(wmr_controller_status_enable_cmd));
++	const unsigned char wmr_controller_imu_on_cmd[64] = {0x06, 0x03, 0x02, 0xe1, 0x02};
++	wmr_controller_send_bytes(wcb, wmr_controller_imu_on_cmd, sizeof(wmr_controller_imu_on_cmd));
++}
++
++//! Stop, read the configuration and calibration, start the sensors.
++static bool
++run_start_sequence(struct wmr_controller_base *wcb)
++{
+ 	/* Send init commands */
+ 	struct wmr_controller_fw_cmd fw_cmd = {
+ 	    0,
+@@ -1774,10 +2006,96 @@ wmr_controller_base_init(struct wmr_controller_base *wcb,
+ 	}
+ 
+ 	/* Enable the status reports, IMU and control status reports */
+-	const unsigned char wmr_controller_status_enable_cmd[64] = {0x06, 0x03, 0x01, 0x00, 0x02};
+-	wmr_controller_send_bytes(wcb, wmr_controller_status_enable_cmd, sizeof(wmr_controller_status_enable_cmd));
+-	const unsigned char wmr_controller_imu_on_cmd[64] = {0x06, 0x03, 0x02, 0xe1, 0x02};
+-	wmr_controller_send_bytes(wcb, wmr_controller_imu_on_cmd, sizeof(wmr_controller_imu_on_cmd));
++	send_sensors_on(wcb);
++
++	return true;
++}
++
++//! One tolerant attempt. A failed one does not leave the sensors stopped.
++static bool
++attempt_start(struct wmr_controller_base *wcb)
++{
++	wcb->start.sent = false;
++	bool ok = run_start_sequence(wcb);
++	if (!ok && wcb->start.sent) {
++		send_sensors_on(wcb);
++	}
++	return ok;
++}
++
++bool
++wmr_controller_base_start_pending(struct wmr_controller_base *wcb)
++{
++	if (!wcb->start.enabled) {
++		return false;
++	}
++
++	os_mutex_lock(&wcb->data_lock);
++	bool pending = wcb->start.pending;
++	os_mutex_unlock(&wcb->data_lock);
++
++	return pending;
++}
++
++static void *
++start_run_thread(void *ptr)
++{
++	U_TRACE_SET_THREAD_NAME("WMR: Ctrl start");
++
++	struct wmr_controller_base *wcb = (struct wmr_controller_base *)ptr;
++	int64_t pause_ns = WMR_START_RETRY_MIN_NS;
++
++	wcb->start.in_background = true;
++
++	while (true) {
++		int64_t until_ns = os_monotonic_get_ns() + pause_ns;
++		for (int64_t now_ns = os_monotonic_get_ns(); now_ns < until_ns && !start_aborted(wcb);
++		     now_ns = os_monotonic_get_ns()) {
++			os_semaphore_wait(&wcb->start.wake, (uint64_t)(until_ns - now_ns));
++		}
++		if (start_aborted(wcb)) {
++			return NULL;
++		}
++
++		os_mutex_lock(&wcb->start.lock);
++		wcb->start.reply_count = 0;
++		os_mutex_unlock(&wcb->start.lock);
++
++		wcb->start.deadline_ns = os_monotonic_get_ns() + WMR_START_STALL_NS;
++		if (attempt_start(wcb)) {
++			break;
++		}
++		pause_ns = MIN(2 * pause_ns, WMR_START_RETRY_MAX_NS);
++	}
++
++	// Whoever comes second, this or the builder, registers with the tracker.
++	os_mutex_lock(&wcb->data_lock);
++	wcb->start.pending = false;
++	struct t_constellation_tracker *tracker = wcb->start.tracker;
++	os_mutex_unlock(&wcb->data_lock);
++
++	WMR_INFO(wcb, "%s: started late", wcb->base.str);
++
++	if (tracker != NULL) {
++		register_with_tracker(wcb, tracker);
++	}
++
++	return NULL;
++}
++
++bool
++wmr_controller_base_start_in_background(struct wmr_controller_base *wcb)
++{
++	if (!wmr_controller_base_start_pending(wcb)) {
++		return true;
++	}
++
++	if (os_thread_init(&wcb->start.thread) != 0 ||
++	    os_thread_start(&wcb->start.thread, start_run_thread, wcb) != 0) {
++		WMR_ERROR(wcb, "WMR Controller: Failed to start the start thread!");
++		return false;
++	}
++	wcb->start.thread_started = true;
+ 
+ 	return true;
+ }
+@@ -2846,13 +3164,12 @@ constellation_tracking_source_get_trusted_gravity(struct t_constellation_tracker
+ 	return true;
+ }
+ 
+-void
+-wmr_controller_base_add_to_constellation_tracker(struct wmr_controller_base *wcb,
+-                                                 struct t_constellation_tracker *tracker,
+-                                                 struct xrt_tracking_origin *head_origin)
++//! Build the LED model from the calibration and add the device to the tracker.
++static bool
++register_with_tracker(struct wmr_controller_base *wcb, struct t_constellation_tracker *tracker)
+ {
+-	if (tracker == NULL || wcb->config.led_count == 0) {
+-		return;
++	if (wcb->config.led_count == 0) {
++		return false;
+ 	}
+ 
+ 	for (int i = 0; i < wcb->config.led_count; i++) {
+@@ -2875,21 +3192,6 @@ wmr_controller_base_add_to_constellation_tracker(struct wmr_controller_base *wcb
+ 	    .compute_led_visibility = NULL,
+ 	};
+ 
+-	wcb->constellation.device.push_constellation_tracker_sample = constellation_sample_store;
+-
+-	if (wcb->constellation.relation_history == NULL) {
+-		m_relation_history_create(&wcb->constellation.relation_history);
+-	}
+-	if (wcb->constellation.output_history == NULL) {
+-		m_relation_history_create(&wcb->constellation.output_history);
+-		os_mutex_lock(&wcb->constellation.output_lock);
+-		output_motion_reset_locked(wcb);
+-		os_mutex_unlock(&wcb->constellation.output_lock);
+-	}
+-	wcb->constellation.tracking_source.get_tracked_pose = constellation_tracking_source_get_tracked_pose;
+-	wcb->constellation.tracking_source.get_trusted_orientation = constellation_tracking_source_get_trusted_orientation;
+-	wcb->constellation.tracking_source.get_trusted_gravity = constellation_tracking_source_get_trusted_gravity;
+-
+ 	struct t_constellation_tracker_device_params params = {
+ 	    .led_model = wcb->constellation.led_model,
+ 	    .tracking_source = &wcb->constellation.tracking_source,
+@@ -2905,11 +3207,46 @@ wmr_controller_base_add_to_constellation_tracker(struct wmr_controller_base *wcb
+ 	if (ret != 0) {
+ 		WMR_WARN(wcb, "Failed to register with constellation tracker, code %d -- stays orientation-only", ret);
+ 		wcb->constellation.device_id = XRT_CONSTELLATION_INVALID_DEVICE_ID;
+-		return;
++		return false;
+ 	}
+ 
++	os_mutex_lock(&wcb->constellation.output_lock);
+ 	wcb->constellation.tracker = tracker;
++	os_mutex_unlock(&wcb->constellation.output_lock);
++
++	WMR_INFO(wcb, "Registered with constellation tracker (%d LEDs, device id %d) -- telemetry only, no effect "
++	              "on the output pose yet",
++	         wcb->config.led_count, wcb->constellation.device_id);
++
++	return true;
++}
++
++//! What the tracker and the pose queries need before the device can be registered.
++static void
++prepare_for_tracker(struct wmr_controller_base *wcb)
++{
++	wcb->constellation.device.push_constellation_tracker_sample = constellation_sample_store;
++
++	if (wcb->constellation.relation_history == NULL) {
++		m_relation_history_create(&wcb->constellation.relation_history);
++	}
++	if (wcb->constellation.output_history == NULL) {
++		m_relation_history_create(&wcb->constellation.output_history);
++		os_mutex_lock(&wcb->constellation.output_lock);
++		output_motion_reset_locked(wcb);
++		os_mutex_unlock(&wcb->constellation.output_lock);
++	}
++	wcb->constellation.tracking_source.get_tracked_pose = constellation_tracking_source_get_tracked_pose;
++	wcb->constellation.tracking_source.get_trusted_orientation = constellation_tracking_source_get_trusted_orientation;
++	wcb->constellation.tracking_source.get_trusted_gravity = constellation_tracking_source_get_trusted_gravity;
++}
+ 
++//! Position comes from the constellation tracker, in the given origin.
++static void
++use_tracker_position(struct wmr_controller_base *wcb,
++                     struct t_constellation_tracker *tracker,
++                     struct xrt_tracking_origin *head_origin)
++{
+ 	// Share the HEADSET's tracking origin, not the tracker's own.
+ 	//
+ 	// This used to adopt t_constellation_tracker_get_tracking_origin(), copying pssense/PSVR2. That
+@@ -2937,8 +3274,42 @@ wmr_controller_base_add_to_constellation_tracker(struct wmr_controller_base *wcb
+ 	u_var_add_ro_u32(wcb, &wcb->constellation.last_metrics.matched_blob_count, "constellation.matched_blobs");
+ 	u_var_add_ro_u32(wcb, &wcb->constellation.last_metrics.visible_led_count, "constellation.visible_leds");
+ 	u_var_add_ro_f64(wcb, &wcb->constellation.last_metrics.reprojection_error, "constellation.reprojection_error_px");
++}
+ 
+-	WMR_INFO(wcb, "Registered with constellation tracker (%d LEDs, device id %d) -- telemetry only, no effect "
+-	              "on the output pose yet",
+-	         wcb->config.led_count, wcb->constellation.device_id);
++void
++wmr_controller_base_add_to_constellation_tracker(struct wmr_controller_base *wcb,
++                                                 struct t_constellation_tracker *tracker,
++                                                 struct xrt_tracking_origin *head_origin)
++{
++	if (tracker == NULL) {
++		return;
++	}
++
++	if (wcb->start.enabled) {
++		os_mutex_lock(&wcb->data_lock);
++		bool pending = wcb->start.pending;
++		if (pending) {
++			// The device lists are fixed at start, so set up everything a client sees now.
++			// The start thread registers once it has the LEDs.
++			prepare_for_tracker(wcb);
++			use_tracker_position(wcb, tracker, head_origin);
++			wcb->start.tracker = tracker;
++		}
++		os_mutex_unlock(&wcb->data_lock);
++		if (pending) {
++			return;
++		}
++	}
++
++	if (wcb->config.led_count == 0) {
++		return;
++	}
++
++	os_mutex_lock(&wcb->data_lock);
++	prepare_for_tracker(wcb);
++	os_mutex_unlock(&wcb->data_lock);
++
++	if (register_with_tracker(wcb, tracker)) {
++		use_tracker_position(wcb, tracker, head_origin);
++	}
+ }
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index 18973bf2f..3ce31074e 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -67,6 +67,11 @@ struct wmr_controller_connection
+ 	int (*read_sync)(struct wmr_controller_connection *wcc, uint8_t *buffer, uint32_t buf_size, int timeout_ms);
+ 
+ 	void (*disconnect)(struct wmr_controller_connection *wcc);
++
++	//! Above 0 the controller is started tolerating late and lost replies: the
++	//! start waits at most this long, then continues in the background. 0 keeps
++	//! the plain start. Set before the controller is created.
++	int start_wait_ms;
+ };
+ 
+ static inline bool
+@@ -126,6 +131,41 @@ struct wmr_controller_base
+ 	/* firmware configuration block */
+ 	struct wmr_controller_config config;
+ 
++	/*!
++	 * Tolerant start, see wmr_controller_connection::start_wait_ms.
++	 */
++	struct
++	{
++		bool enabled; //!< Set at init, never changed after.
++		//! Not started yet, protected by @ref data_lock.
++		bool pending;
++		//! To register with once started, protected by @ref data_lock.
++		struct t_constellation_tracker *tracker;
++
++		struct os_thread thread;
++		bool thread_started;
++
++		//! Protects @p abort and the reply queue.
++		struct os_mutex lock;
++		struct os_semaphore wake;
++		bool abort;
++		struct
++		{
++			uint8_t buf[sizeof(struct wmr_controller_fw_cmd_response)];
++			uint32_t size;
++		} replies[8];
++		uint32_t reply_head;
++		uint32_t reply_count;
++
++		//! @name Owned by whoever runs the start sequence.
++		//! @{
++		bool in_background; //!< Replies come from the connection's read thread.
++		bool sent;          //!< Something was sent in this attempt.
++		int reply_timeout_ms;
++		int64_t deadline_ns;
++		//! @}
++	} start;
++
+ 	//! The connection lost the controller, protected by @ref data_lock.
+ 	bool disconnected;
+ 
+@@ -349,6 +389,17 @@ wmr_controller_base_deinit(struct wmr_controller_base *wcb);
+ //! Remember the fusion orientation for the tilt recovery. Caller holds data_lock.
+ void
+ wmr_controller_base_push_fusion_history(struct wmr_controller_base *wcb, int64_t host_ns);
++//! True while a tolerant start has not finished, the device reports itself disconnected.
++bool
++wmr_controller_base_start_pending(struct wmr_controller_base *wcb);
++
++/*!
++ * Keep trying to start a controller that is still pending, on a thread of its own.
++ * The connection's read thread must be running, it delivers the replies. No-op if
++ * nothing is pending.
++ */
++bool
++wmr_controller_base_start_in_background(struct wmr_controller_base *wcb);
+ 
+ /*!
+  * Feed one fused IMU sample to the WMR_CONTROLLER_IMU_BRIDGE_MS ring (no-op while that is off).
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 447398c64..96856e4c4 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -27,7 +27,7 @@ set(tests
+     tests_vec3_angle
+ 	)
+ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+-	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_heading_recovery tests_wmr_output tests_wmr_tilt_recovery)
++	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_heading_recovery tests_wmr_output tests_wmr_start tests_wmr_tilt_recovery)
+ endif()
+ if(XRT_HAVE_D3D11)
+ 	list(APPEND tests tests_aux_d3d_d3d11 tests_comp_client_d3d11)
+@@ -90,6 +90,9 @@ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+ 	target_link_libraries(tests_wmr_heading_recovery PRIVATE drv_wmr drv_includes xrt-interfaces aux_math)
+ 	target_link_libraries(tests_wmr_output PRIVATE drv_wmr drv_includes xrt-interfaces xrt-external-cjson)
+ 	target_include_directories(tests_wmr_output PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
++	target_sources(tests_wmr_start PRIVATE tests_wmr_start_shim.c)
++	target_link_libraries(tests_wmr_start PRIVATE drv_wmr drv_includes xrt-interfaces aux_os xrt-external-cjson)
++	target_include_directories(tests_wmr_start PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_link_libraries(
+ 		tests_wmr_builder PRIVATE drv_includes xrt-interfaces xrt-external-cjson
+ 		)
+diff --git a/tests/tests_wmr_start.cpp b/tests/tests_wmr_start.cpp
+new file mode 100644
+index 000000000..9f6702e75
+--- /dev/null
++++ b/tests/tests_wmr_start.cpp
+@@ -0,0 +1,297 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Start of a WMR Bluetooth controller with late, lost and repeated replies.
++ */
++
++#include "wmr_fake_hid.hpp"
++
++#include "tests_wmr_start_shim.h"
++
++#include "os/os_time.h"
++
++#include "wmr/wmr_bt_controller.h"
++#include "wmr/wmr_common.h"
++
++#include "catch_amalgamated.hpp"
++
++#include <map>
++
++
++using Clock = std::chrono::steady_clock;
++
++static std::chrono::milliseconds
++since(Clock::time_point start)
++{
++	return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
++}
++
++static int
++fake_reopen(uint16_t, uint16_t, const char *, struct os_hid_device **)
++{
++	return -ENOENT;
++}
++
++static FakeController *g_reopen_ctrl = NULL;
++
++static int
++fake_reopen_again(uint16_t, uint16_t, const char *, struct os_hid_device **out_hid)
++{
++	if (g_reopen_ctrl->gone) {
++		return -ENOENT;
++	}
++	*out_hid = fake_hid_open(*g_reopen_ctrl);
++	return 0;
++}
++
++static struct xrt_device *
++create_controller(FakeController &ctrl, int wait_ms, wmr_bt_reopen_func reopen = fake_reopen)
++{
++	setenv("WMR_BT_START_WAIT_MS", std::to_string(wait_ms).c_str(), 1);
++	struct xrt_device *xdev =
++	    wmr_bt_controller_create(fake_hid_open(ctrl), XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER, MICROSOFT_VID,
++	                             REVERB_G2_CONTROLLER_PID, "00:11:22:33:44:55", reopen, U_LOGGING_WARN);
++	unsetenv("WMR_BT_START_WAIT_MS");
++	return xdev;
++}
++
++static bool
++is_tracked(struct xrt_device *xdev)
++{
++	struct xrt_space_relation rel = {};
++	xrt_device_get_tracked_pose(xdev, XRT_INPUT_G2_CONTROLLER_GRIP_POSE, os_monotonic_get_ns(), &rel);
++	return (rel.relation_flags & XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT) != 0;
++}
++
++static bool
++is_active(struct xrt_device *xdev)
++{
++	xrt_device_update_inputs(xdev);
++	return xdev->inputs[0].active;
++}
++
++template <typename F>
++static bool
++wait_for(F condition, int timeout_ms)
++{
++	auto start = Clock::now();
++	while (!condition()) {
++		if (since(start).count() > timeout_ms) {
++			return false;
++		}
++		std::this_thread::sleep_for(std::chrono::milliseconds(5));
++	}
++	return true;
++}
++
++//! Started at creation: not pending, tracked once it streams, and the sensors are on.
++static void
++check_started(FakeController &ctrl, struct xrt_device *xdev)
++{
++	REQUIRE(xdev != NULL);
++	CHECK_FALSE(tests_wmr_start_pending(xdev));
++	CHECK(wait_for([&] { return is_tracked(xdev); }, 3000));
++	CHECK(is_active(xdev));
++	CHECK(ctrl.sensors_on);
++}
++
++TEST_CASE("wmr_start: replies later than the timeout are accepted")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	ctrl.script = [](const uint8_t *) { return std::vector<int>{600}; };
++
++	auto start = Clock::now();
++	struct xrt_device *xdev = create_controller(ctrl, 20000);
++	// Seven exchanges, the growing timeout stops most of the resends.
++	CHECK(since(start).count() < 8000);
++	check_started(ctrl, xdev);
++	CHECK(ctrl.count_report(0x06) < 7 * 3 + 2);
++	xrt_device_destroy(&xdev);
++}
++
++TEST_CASE("wmr_start: delays from 14 ms to 2.1 s")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	int n = 0;
++	ctrl.script = [&n](const uint8_t *) {
++		const int delays[] = {14, 2100, 30, 900, 14, 1500, 300, 20};
++		return std::vector<int>{delays[n++ % 8]};
++	};
++
++	struct xrt_device *xdev = create_controller(ctrl, 30000);
++	check_started(ctrl, xdev);
++	xrt_device_destroy(&xdev);
++}
++
++TEST_CASE("wmr_start: lost replies are asked for again")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	int n = 0;
++	// Two of three requests get no reply.
++	ctrl.script = [&n](const uint8_t *) { return n++ % 3 == 2 ? std::vector<int>{5} : std::vector<int>{}; };
++
++	struct xrt_device *xdev = create_controller(ctrl, 30000);
++	check_started(ctrl, xdev);
++	xrt_device_destroy(&xdev);
++}
++
++TEST_CASE("wmr_start: repeated and reordered replies do not corrupt the reads")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	int n = 0;
++	// Every reply comes twice and some much later, so old ones arrive during later requests.
++	// A wrong serial number would miss the calibration cache and fail the start.
++	ctrl.script = [&n](const uint8_t *) {
++		int k = n++;
++		return std::vector<int>{k % 2 == 0 ? 400 : 1, k % 2 == 0 ? 410 : 2, 700};
++	};
++
++	struct xrt_device *xdev = create_controller(ctrl, 30000);
++	check_started(ctrl, xdev);
++	xrt_device_destroy(&xdev);
++}
++
++TEST_CASE("wmr_start: a silent controller gets a device and comes alive later")
++{
++	tests_wmr_start_reset_tracker();
++	FakeConfigDir config;
++	FakeController ctrl;
++	ctrl.asleep = true;
++
++	auto start = Clock::now();
++	struct xrt_device *xdev = create_controller(ctrl, 600);
++	CHECK(since(start).count() >= 600);
++	CHECK(since(start).count() < 1500);
++	REQUIRE(xdev != NULL);
++	CHECK(tests_wmr_start_pending(xdev));
++
++	// The builder registers before it has answered.
++	struct xrt_tracking_origin origin = {};
++	tests_wmr_start_add_to_tracker(xdev, &origin);
++	CHECK(tests_wmr_start_devices_added() == 0);
++	CHECK(xdev->tracking_origin == &origin);
++	CHECK(xdev->supported.position_tracking);
++
++	// Pose queries and input updates stay quick all along.
++	std::atomic<bool> stop{false};
++	std::atomic<long> worst_us{0};
++	std::thread app([&] {
++		while (!stop) {
++			auto t = Clock::now();
++			is_tracked(xdev);
++			xrt_device_update_inputs(xdev);
++			long us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t).count();
++			worst_us = std::max<long>(worst_us, us);
++			std::this_thread::sleep_for(std::chrono::milliseconds(2));
++		}
++	});
++
++	std::this_thread::sleep_for(std::chrono::milliseconds(3000));
++	CHECK_FALSE(is_tracked(xdev));
++	CHECK_FALSE(is_active(xdev));
++
++	ctrl.asleep = false;
++	CHECK(wait_for([&] { return is_tracked(xdev); }, 30000));
++	CHECK(wait_for([&] { return is_active(xdev); }, 1000));
++	CHECK_FALSE(tests_wmr_start_pending(xdev));
++	CHECK(wait_for([&] { return tests_wmr_start_devices_added() == 1; }, 1000));
++	CHECK(tests_wmr_start_leds_added() == 1);
++
++	stop = true;
++	app.join();
++	CHECK(worst_us < 100000);
++
++	xrt_device_destroy(&xdev);
++	CHECK(tests_wmr_start_devices_added() == 1);
++	CHECK(tests_wmr_start_devices_removed() == 1);
++	CHECK(ctrl.open_handles == 0);
++}
++
++TEST_CASE("wmr_start: a controller started in time is registered by the builder")
++{
++	tests_wmr_start_reset_tracker();
++	FakeConfigDir config;
++	FakeController ctrl;
++
++	struct xrt_device *xdev = create_controller(ctrl, 5000);
++	check_started(ctrl, xdev);
++
++	struct xrt_tracking_origin origin = {};
++	tests_wmr_start_add_to_tracker(xdev, &origin);
++	CHECK(tests_wmr_start_devices_added() == 1);
++	CHECK(xdev->tracking_origin == &origin);
++	CHECK(xdev->supported.position_tracking);
++
++	xrt_device_destroy(&xdev);
++	CHECK(tests_wmr_start_devices_removed() == 1);
++}
++
++//! Answers the first two commands and no block read.
++static std::vector<int>
++no_block_reads(const uint8_t *cmd)
++{
++	return cmd[1] == 0x02 ? std::vector<int>{} : std::vector<int>{1};
++}
++
++TEST_CASE("wmr_start: giving up leaves the sensors on, also when destroyed")
++{
++	// Destroy while pausing, during the background attempt and after it.
++	for (int delay_ms : {0, 1000, 2100, 3000, 13000}) {
++		FakeConfigDir config;
++		FakeController ctrl;
++		ctrl.script = no_block_reads;
++
++		struct xrt_device *xdev = create_controller(ctrl, 500);
++		REQUIRE(xdev != NULL);
++		CHECK(tests_wmr_start_pending(xdev));
++		CHECK(ctrl.sensors_on);
++
++		std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
++
++		auto start = Clock::now();
++		xrt_device_destroy(&xdev);
++		CHECK(since(start).count() < 700);
++		CHECK(ctrl.sensors_on);
++		CHECK(ctrl.open_handles == 0);
++	}
++}
++
++TEST_CASE("wmr_start: a controller whose node goes away while pending still starts")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	g_reopen_ctrl = &ctrl;
++	ctrl.asleep = true;
++
++	struct xrt_device *xdev = create_controller(ctrl, 300, fake_reopen_again);
++	REQUIRE(xdev != NULL);
++
++	ctrl.gone = true;
++	REQUIRE(wait_for([&] { return ctrl.open_handles == 0; }, 5000));
++	std::this_thread::sleep_for(std::chrono::milliseconds(1500));
++	ctrl.asleep = false;
++	ctrl.gone = false;
++
++	CHECK(wait_for([&] { return is_tracked(xdev); }, 30000));
++	CHECK(is_active(xdev));
++
++	xrt_device_destroy(&xdev);
++	CHECK(ctrl.open_handles == 0);
++}
++
++TEST_CASE("wmr_start: without the option a silent controller has no device")
++{
++	FakeConfigDir config;
++	FakeController ctrl;
++	ctrl.asleep = true;
++
++	struct xrt_device *xdev = create_controller(ctrl, 0);
++
++	CHECK(xdev == NULL);
++	CHECK(ctrl.open_handles == 0);
++}
+diff --git a/tests/tests_wmr_start_shim.c b/tests/tests_wmr_start_shim.c
+new file mode 100644
+index 000000000..d2bb4c59d
+--- /dev/null
++++ b/tests/tests_wmr_start_shim.c
+@@ -0,0 +1,80 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Builds the real WMR controller code against a fake constellation tracker.
++ */
++
++#include "constellation/t_constellation_tracker.h"
++
++#include "tests_wmr_start_shim.h"
++
++
++static int added;
++static int removed;
++static size_t added_leds;
++
++static int
++fake_add_device(struct t_constellation_tracker *tracker,
++                struct t_constellation_tracker_device_params *params,
++                struct t_constellation_tracker_device *device,
++                t_constellation_device_id_t *out_device_id)
++{
++	added_leds = params->led_model.led_count;
++	__atomic_add_fetch(&added, 1, __ATOMIC_SEQ_CST);
++	*out_device_id = 1;
++	return 0;
++}
++
++static int
++fake_remove_device(struct t_constellation_tracker *tracker, t_constellation_device_id_t device)
++{
++	removed++;
++	return 0;
++}
++
++#define t_constellation_tracker_add_device fake_add_device
++#define t_constellation_tracker_remove_device fake_remove_device
++
++#include "../src/xrt/drivers/wmr/wmr_controller_base.c"
++
++
++void
++tests_wmr_start_reset_tracker(void)
++{
++	added = removed = 0;
++	added_leds = 0;
++}
++
++int
++tests_wmr_start_devices_added(void)
++{
++	return __atomic_load_n(&added, __ATOMIC_SEQ_CST);
++}
++
++int
++tests_wmr_start_devices_removed(void)
++{
++	return removed;
++}
++
++size_t
++tests_wmr_start_leds_added(void)
++{
++	return added_leds;
++}
++
++bool
++tests_wmr_start_pending(struct xrt_device *xdev)
++{
++	return wmr_controller_base_start_pending((struct wmr_controller_base *)xdev);
++}
++
++void
++tests_wmr_start_add_to_tracker(struct xrt_device *xdev, struct xrt_tracking_origin *origin)
++{
++	// Only handed to the fake functions above.
++	static int tracker;
++	wmr_controller_base_add_to_constellation_tracker((struct wmr_controller_base *)xdev,
++	                                                 (struct t_constellation_tracker *)&tracker, origin);
++}
+diff --git a/tests/tests_wmr_start_shim.h b/tests/tests_wmr_start_shim.h
+new file mode 100644
+index 000000000..eec3ec589
+--- /dev/null
++++ b/tests/tests_wmr_start_shim.h
+@@ -0,0 +1,31 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Access to the real WMR controller code from the start tests.
++ */
++
++#pragma once
++
++#include "xrt/xrt_device.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++void
++tests_wmr_start_reset_tracker(void);
++int
++tests_wmr_start_devices_added(void);
++int
++tests_wmr_start_devices_removed(void);
++size_t
++tests_wmr_start_leds_added(void);
++bool
++tests_wmr_start_pending(struct xrt_device *xdev);
++void
++tests_wmr_start_add_to_tracker(struct xrt_device *xdev, struct xrt_tracking_origin *origin);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/tests/wmr_fake_hid.hpp b/tests/wmr_fake_hid.hpp
+index 47258c21b..5933e351e 100644
+--- a/tests/wmr_fake_hid.hpp
++++ b/tests/wmr_fake_hid.hpp
+@@ -16,6 +16,7 @@
+ #include <cstring>
+ #include <deque>
+ #include <filesystem>
++#include <functional>
+ #include <mutex>
+ #include <string>
+ #include <thread>
+@@ -24,16 +25,29 @@
+ #include <sys/stat.h>
+ 
+ 
++struct FakeReply
++{
++	std::chrono::steady_clock::time_point due;
++	std::vector<uint8_t> data;
++};
++
+ //! State of the fake controller, it outlives the HID handles opened on it.
+ struct FakeController
+ {
+ 	std::mutex mutex;
+-	std::deque<std::vector<uint8_t>> replies;
++	std::deque<FakeReply> replies;
+ 	std::vector<std::vector<uint8_t>> writes;
+ 
+ 	std::atomic<bool> asleep{false};    //!< Answers nothing.
+ 	std::atomic<bool> gone{false};      //!< Reads and writes fail, like a removed hidraw node.
+ 	std::atomic<bool> streaming{true};  //!< Sends input reports.
++	std::atomic<bool> sensors_on{true}; //!< Stopped by the zero and quiesce commands.
++
++	/*!
++	 * Delays in ms of the copies of the reply to a firmware command: empty loses
++	 * it. Unset answers at once. Called with the mutex held, set before use.
++	 */
++	std::function<std::vector<int>(const uint8_t *cmd)> script;
+ 	std::atomic<int> open_handles{0};
+ 	std::atomic<int> packets_read{0};
+ 	uint32_t ticks = 0;
+@@ -90,7 +104,10 @@ fake_fw_reply(FakeController &c, const uint8_t *cmd)
+ 		memcpy(&r[10], &block[block.size() - remain], len);
+ 	}
+ 
+-	c.replies.push_back(r);
++	std::vector<int> delays = c.script ? c.script(cmd) : std::vector<int>{0};
++	for (int ms : delays) {
++		c.replies.push_back({std::chrono::steady_clock::now() + std::chrono::milliseconds(ms), r});
++	}
+ }
+ 
+ static int
+@@ -103,16 +120,23 @@ fake_read(struct os_hid_device *dev, uint8_t *data, size_t size, int millisecond
+ 
+ 	{
+ 		std::lock_guard<std::mutex> lock(c.mutex);
+-		if (!c.replies.empty()) {
+-			std::vector<uint8_t> r = c.replies.front();
+-			c.replies.pop_front();
++		// The one due first, a reply can overtake an older one.
++		auto next = c.replies.end();
++		for (auto it = c.replies.begin(); it != c.replies.end(); ++it) {
++			if (next == c.replies.end() || it->due < next->due) {
++				next = it;
++			}
++		}
++		if (next != c.replies.end() && next->due <= std::chrono::steady_clock::now()) {
++			std::vector<uint8_t> r = next->data;
++			c.replies.erase(next);
+ 			size_t n = r.size() < size ? r.size() : size;
+ 			memcpy(data, r.data(), n);
+ 			return (int)n;
+ 		}
+ 	}
+ 
+-	if (c.asleep || !c.streaming) {
++	if (c.asleep || !c.streaming || !c.sensors_on) {
+ 		std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds < 10 ? milliseconds : 10));
+ 		return 0;
+ 	}
+@@ -149,6 +173,12 @@ fake_write(struct os_hid_device *dev, const uint8_t *data, size_t size)
+ 	std::lock_guard<std::mutex> lock(c.mutex);
+ 	c.writes.emplace_back(data, data + size);
+ 	bool fw = size >= 7 && data[0] == 0x06 && (data[1] == 0x00 || data[1] == 0x02 || data[1] == 0x04);
++	if (fw && data[1] != 0x02 && !c.asleep) {
++		c.sensors_on = false;
++	}
++	if (size >= 7 && data[0] == 0x06 && data[1] == 0x03 && !c.asleep) {
++		c.sensors_on = true;
++	}
+ 	if (fw && !c.asleep) {
+ 		fake_fw_reply(c, data);
+ 	}
+@@ -194,7 +224,9 @@ struct FakeConfigDir
+ 		if (f == NULL) {
+ 			abort();
+ 		}
+-		fputs("{\"CalibrationInformation\":{\"InertialSensors\":[],\"ControllerLeds\":[]}}", f);
++		fputs("{\"CalibrationInformation\":{\"InertialSensors\":[],\"ControllerLeds\":["
++		      "{\"Position\":[0.0,0.0,0.0],\"Normal\":[0.0,0.0,1.0]}]}}",
++		      f);
+ 		fclose(f);
+ 
+ 		setenv("XDG_CONFIG_HOME", path.c_str(), 1);

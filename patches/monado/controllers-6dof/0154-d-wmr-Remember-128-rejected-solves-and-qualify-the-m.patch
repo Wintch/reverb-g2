@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:11:55 -0300
+Subject: [PATCH] d/wmr: Remember 128 rejected solves and qualify the mirror
+ solve claim
+
+With 48 the history of four cameras at 90 Hz never covered the minimum
+span.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_heading_recovery.h |  8 +++++---
+ tests/tests_wmr_heading_recovery.cpp       | 14 ++++++++++++++
+ 2 files changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_heading_recovery.h b/src/xrt/drivers/wmr/wmr_heading_recovery.h
+index f52d1dafe..6f29a7b3f 100644
+--- a/src/xrt/drivers/wmr/wmr_heading_recovery.h
++++ b/src/xrt/drivers/wmr/wmr_heading_recovery.h
+@@ -9,8 +9,10 @@
+  * every correct solve for as long as the controller stays connected: the hand never shows up.
+  *
+  * So one small error is not enough to trust a heading, and solves that keep pointing at the same other
+- * heading, while no solve is accepted, replace it. A wrong solve does not keep the same heading error
+- * while the hand turns.
++ * heading, while no solve is accepted, replace it. Most wrong solves do not keep the same heading error
++ * while the hand turns. Not all: a mirrored solve that stays mirrored as the hand turns about the vertical
++ * does, and so can two cameras that agree on the same wrong solve of a still hand. Such a heading is
++ * replaced again only after the next loss.
+  *
+  * Not thread safe, the caller locks.
+  */
+@@ -31,7 +33,7 @@ extern "C" {
+ #define WMR_HEADING_LOCK_MAX_STEP_MS 1000
+ 
+ //! Rejected solves remembered.
+-#define WMR_HEADING_RECOVERY_CAPACITY 48
++#define WMR_HEADING_RECOVERY_CAPACITY 128
+ //! Only solves this close to the newest one are compared.
+ #define WMR_HEADING_RECOVERY_WINDOW_MS 1500
+ //! No solve may have been accepted for this long.
+diff --git a/tests/tests_wmr_heading_recovery.cpp b/tests/tests_wmr_heading_recovery.cpp
+index 1e04e435c..0344c63b6 100644
+--- a/tests/tests_wmr_heading_recovery.cpp
++++ b/tests/tests_wmr_heading_recovery.cpp
+@@ -125,6 +125,20 @@ TEST_CASE("wmr_heading_recovery replaces a wrong heading")
+ 		CHECK(h.ts - 10000 * MS < 1200 * MS);
+ 	}
+ 
++	SECTION("with four cameras on every frame at 90 Hz")
++	{
++		xrt_quat rot = {0, 0, 0, 1};
++		float out = 0;
++		bool replaced = false;
++		for (int frame = 0; frame < 200 && !replaced; frame++) {
++			h.ts += 11 * MS;
++			for (uint32_t camera = 0; camera < 4 && !replaced; camera++) {
++				replaced = wmr_heading_recovery_rejected(&h.r, h.ts, rad(65), &rot, camera, &out);
++			}
++		}
++		CHECK(replaced);
++	}
++
+ 	SECTION("across the 180 degree wrap")
+ 	{
+ 		REQUIRE(h.reject(400, 180, 5));

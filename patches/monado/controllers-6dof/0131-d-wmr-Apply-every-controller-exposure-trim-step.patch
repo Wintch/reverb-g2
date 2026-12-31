@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:04:42 -0300
+Subject: [PATCH] d/wmr: Apply every controller exposure trim step
+
+A step that ended inside the deadband of the 700 us floor changed
+nothing, so it was repeated every second and the trim shrank towards
+zero, pinning the exposure to the floor until the light halved.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_ctrl_exposure.c |  8 ++++++--
+ tests/tests_wmr_ctrl_exposure.cpp       | 10 ++++++++++
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_ctrl_exposure.c b/src/xrt/drivers/wmr/wmr_ctrl_exposure.c
+index 3443938e0..71e7100c8 100644
+--- a/src/xrt/drivers/wmr/wmr_ctrl_exposure.c
++++ b/src/xrt/drivers/wmr/wmr_ctrl_exposure.c
+@@ -193,21 +193,25 @@ wmr_ctrl_exposure_step(struct wmr_ctrl_exposure *ce, const struct wmr_ctrl_expos
+ 		}
+ 
+ 		float base = wmr_ctrl_exposure_table_us(ce->light);
++		bool trimmed = false;
+ 
+ 		if (ce->trim < 1.0f && ce->light < ce->trim_light * TRIM_RELEASE) {
+ 			ce->trim = 1.0f;
+ 		} else if (!override && in->blobs_valid && in->blobs > WMR_CTRL_EXPOSURE_BLOBS_HIGH &&
+-		           since_change_ns >= TRIM_SETTLE_NS && ce->current_us > AUTO_MIN_US * ce->control.multiplier) {
++		           since_change_ns >= TRIM_SETTLE_NS &&
++		           ce->current_us > lroundf(AUTO_MIN_US * ce->control.multiplier)) {
+ 			// Step down from what is running now, which the deadband may have left below the table.
+ 			float running = ce->current_us / (base * ce->control.multiplier);
+ 			ce->trim = MIN(ce->trim, running) * TRIM_STEP;
+ 			ce->trim_light = ce->light;
++			trimmed = true;
+ 		}
+ 
+ 		target = CLAMP(base * ce->trim, AUTO_MIN_US, AUTO_MAX_US) * ce->control.multiplier;
+ 		target = CLAMP(target, (float)WMR_MIN_EXPOSURE, (float)WMR_MAX_EXPOSURE);
+ 
+-		if (!override && fabsf(logf(target / ce->current_us)) < logf(DEADBAND_RATIO)) {
++		// A trim step has to be applied, or it would be repeated every second without any effect.
++		if (!override && !trimmed && fabsf(logf(target / ce->current_us)) < logf(DEADBAND_RATIO)) {
+ 			return false;
+ 		}
+ 	}
+diff --git a/tests/tests_wmr_ctrl_exposure.cpp b/tests/tests_wmr_ctrl_exposure.cpp
+index 4af95c8eb..ff8acc6e1 100644
+--- a/tests/tests_wmr_ctrl_exposure.cpp
++++ b/tests/tests_wmr_ctrl_exposure.cpp
+@@ -154,6 +154,16 @@ TEST_CASE("too many blobs trim downwards, to a floor, without oscillation")
+ 	CHECK(s.ce.current_us > 5900);
+ }
+ 
++TEST_CASE("a trim step within the deadband of the floor still counts once")
++{
++	Script s;
++	s.run(10, 1500.0f); // Table 1204 us, one step gives 843 us, the next one the 700 us floor.
++	s.run(60, 1500.0f, 100.0f);
++	CHECK(s.ce.current_us == 700);
++	CHECK(s.ce.trim > 0.3f); // Does not keep shrinking while nothing changes.
++	CHECK(s.changes == 3);
++}
++
+ TEST_CASE("blob counts around the limit do not oscillate")
+ {
+ 	Script s;

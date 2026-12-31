@@ -1,0 +1,531 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:06:34 -0300
+Subject: [PATCH] d/wmr: Take the controllers off the constellation tracker
+ before freeing it
+
+The headset is destroyed first and frees the tracker, the controllers then
+removed themselves from freed memory, and a pending start could still
+register with it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c   | 87 ++++++++++++++++++---
+ src/xrt/drivers/wmr/wmr_controller_base.h   | 22 ++++++
+ src/xrt/drivers/wmr/wmr_hmd.c               | 10 +++
+ src/xrt/drivers/wmr/wmr_hmd.h               |  3 +
+ src/xrt/drivers/wmr/wmr_interface.h         |  4 +
+ src/xrt/targets/common/target_builder_wmr.c |  5 +-
+ tests/CMakeLists.txt                        |  2 +-
+ tests/tests_wmr_builder_shim.c              |  6 ++
+ tests/tests_wmr_start.cpp                   | 49 ++++++++++++
+ tests/tests_wmr_start_hmd_shim.c            | 47 +++++++++++
+ tests/tests_wmr_start_shim.c                | 42 +++++++++-
+ tests/tests_wmr_start_shim.h                | 14 ++++
+ 12 files changed, 271 insertions(+), 20 deletions(-)
+ create mode 100644 tests/tests_wmr_start_hmd_shim.c
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 874c9c028..5362e24b4 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -1713,25 +1713,73 @@ wmr_controller_base_update_active_locked(struct wmr_controller_base *wcb)
+ 	return connected;
+ }
+ 
++static void
++stop_start_thread(struct wmr_controller_base *wcb)
++{
++	if (!wcb->start.thread_started) {
++		return;
++	}
++
++	os_mutex_lock(&wcb->start.lock);
++	wcb->start.abort = true;
++	os_mutex_unlock(&wcb->start.lock);
++	os_semaphore_release(&wcb->start.wake);
++	os_thread_join(&wcb->start.thread);
++	os_thread_destroy(&wcb->start.thread);
++	wcb->start.thread_started = false;
++}
++
++static void
++detach_from_tracker(struct wmr_controller_base *wcb)
++{
++	// The start thread registers with the tracker, end it first.
++	stop_start_thread(wcb);
++
++	// Only a controller on a list can have a tracker.
++	struct wmr_constellation_users *users = wcb->constellation.users;
++	if (users == NULL) {
++		return;
++	}
++
++	os_mutex_lock(&wcb->data_lock);
++	wcb->start.tracker = NULL;
++	os_mutex_unlock(&wcb->data_lock);
++
++	os_mutex_lock(&wcb->constellation.output_lock);
++	struct t_constellation_tracker *tracker = wcb->constellation.tracker;
++	wcb->constellation.tracker = NULL;
++	os_mutex_unlock(&wcb->constellation.output_lock);
++
++	// Without our locks: it waits for tracker threads that may be inside our callbacks.
++	if (tracker != NULL) {
++		t_constellation_tracker_remove_device(tracker, wcb->constellation.device_id);
++	}
++
++	for (size_t i = 0; i < ARRAY_SIZE(users->controllers); i++) {
++		if (users->controllers[i] == wcb) {
++			users->controllers[i] = NULL;
++		}
++	}
++	wcb->constellation.users = NULL;
++}
++
++void
++wmr_constellation_users_detach(struct wmr_constellation_users *users)
++{
++	for (size_t i = 0; i < ARRAY_SIZE(users->controllers); i++) {
++		if (users->controllers[i] != NULL) {
++			detach_from_tracker(users->controllers[i]);
++		}
++	}
++}
++
+ void
+ wmr_controller_base_deinit(struct wmr_controller_base *wcb)
+ {
+ 	DRV_TRACE_MARKER();
+ 
+ 	// Before anything it uses goes away.
+-	if (wcb->start.thread_started) {
+-		os_mutex_lock(&wcb->start.lock);
+-		wcb->start.abort = true;
+-		os_mutex_unlock(&wcb->start.lock);
+-		os_semaphore_release(&wcb->start.wake);
+-		os_thread_join(&wcb->start.thread);
+-		os_thread_destroy(&wcb->start.thread);
+-		wcb->start.thread_started = false;
+-	}
+-
+-	if (wcb->constellation.tracker != NULL) {
+-		t_constellation_tracker_remove_device(wcb->constellation.tracker, wcb->constellation.device_id);
+-	}
++	detach_from_tracker(wcb);
+ 
+ 	// Remove the variable tracking.
+ 	u_var_remove_root(wcb);
+@@ -3279,12 +3327,25 @@ use_tracker_position(struct wmr_controller_base *wcb,
+ void
+ wmr_controller_base_add_to_constellation_tracker(struct wmr_controller_base *wcb,
+                                                  struct t_constellation_tracker *tracker,
++                                                 struct wmr_constellation_users *users,
+                                                  struct xrt_tracking_origin *head_origin)
+ {
+ 	if (tracker == NULL) {
+ 		return;
+ 	}
+ 
++	for (size_t i = 0; i < ARRAY_SIZE(users->controllers); i++) {
++		if (users->controllers[i] == NULL) {
++			users->controllers[i] = wcb;
++			wcb->constellation.users = users;
++			break;
++		}
++	}
++	if (wcb->constellation.users != users) {
++		WMR_WARN(wcb, "No room for another controller on the constellation tracker");
++		return;
++	}
++
+ 	if (wcb->start.enabled) {
+ 		os_mutex_lock(&wcb->data_lock);
+ 		bool pending = wcb->start.pending;
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index c5cc56fc8..f004a8d6b 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -96,6 +96,16 @@ wmr_controller_connection_disconnect(struct wmr_controller_connection *wcc)
+ 	wcc->disconnect(wcc);
+ }
+ 
++/*!
++ * The controllers registered with a constellation tracker, kept by whoever owns the tracker
++ * so that they can leave it before it is freed. Only touched while devices are created and
++ * destroyed, which happens on one thread.
++ */
++struct wmr_constellation_users
++{
++	struct wmr_controller_base *controllers[2];
++};
++
+ /*!
+  * Common base for all WMR controllers.
+  *
+@@ -208,6 +218,8 @@ struct wmr_controller_base
+ 		t_constellation_device_id_t device_id;
+ 		//! NULL unless device_id is valid; used only to remove the device from the tracker on destroy.
+ 		struct t_constellation_tracker *tracker;
++		//! The list this controller is on, NULL if it is on none.
++		struct wmr_constellation_users *users;
+ 
+ 		/*!
+ 		 * Latest sample from the tracker, for the debug GUI only -- nothing reads this for the actual
+@@ -368,14 +380,24 @@ struct wmr_controller_base
+  * Builds a constellation LED model from this controller's already-parsed factory calibration
+  * (@ref wmr_controller_config.leds) and registers it with @p tracker. No-op if @p tracker is
+  * NULL (WMR_CONSTELLATION_CONTROLLERS off or tracker creation failed) or @p wcb has no LEDs.
++ * The controller is added to @p users, whose owner has to call
++ * @ref wmr_constellation_users_detach before it frees the tracker.
+  *
+  * @ingroup drv_wmr
+  */
+ void
+ wmr_controller_base_add_to_constellation_tracker(struct wmr_controller_base *wcb,
+                                                   struct t_constellation_tracker *tracker,
++                                                  struct wmr_constellation_users *users,
+                                                   struct xrt_tracking_origin *head_origin);
+ 
++/*!
++ * Take every controller off the tracker, ending a start that is still pending. The
++ * controllers stay alive and report orientation only.
++ */
++void
++wmr_constellation_users_detach(struct wmr_constellation_users *users);
++
+ bool
+ wmr_controller_base_init(struct wmr_controller_base *wcb,
+                          struct wmr_controller_connection *conn,
+diff --git a/src/xrt/drivers/wmr/wmr_hmd.c b/src/xrt/drivers/wmr/wmr_hmd.c
+index ef265ffc5..0e2703a6a 100644
+--- a/src/xrt/drivers/wmr/wmr_hmd.c
++++ b/src/xrt/drivers/wmr/wmr_hmd.c
+@@ -1732,6 +1732,10 @@ wmr_hmd_destroy(struct xrt_device *xdev)
+ 
+ 	struct wmr_hmd *wh = wmr_hmd(xdev);
+ 
++	// The controllers are destroyed after us, but the constellation tracker is freed below.
++	// First of all, while the head pose they give the tracker still works.
++	wmr_constellation_users_detach(&wh->constellation.users);
++
+ 	// Destroy the thread object.
+ 	os_thread_helper_destroy(&wh->oth);
+ 
+@@ -1871,6 +1875,12 @@ wmr_hmd_get_constellation_tracker(struct xrt_device *head)
+ 	return wmr_hmd(head)->constellation.tracker;
+ }
+ 
++struct wmr_constellation_users *
++wmr_hmd_get_constellation_users(struct xrt_device *head)
++{
++	return &wmr_hmd(head)->constellation.users;
++}
++
+ /*!
+  * Build the constellation tracker over the headset's own tracking cameras.
+  *
+diff --git a/src/xrt/drivers/wmr/wmr_hmd.h b/src/xrt/drivers/wmr/wmr_hmd.h
+index ec831031f..928ab8f66 100644
+--- a/src/xrt/drivers/wmr/wmr_hmd.h
++++ b/src/xrt/drivers/wmr/wmr_hmd.h
+@@ -260,6 +260,9 @@ struct wmr_hmd
+ 		 * that pose to the tracker.
+ 		 */
+ 		struct wmr_constellation_head_source head_source;
++
++		//! Controllers on the tracker, taken off before it is destroyed.
++		struct wmr_constellation_users users;
+ 	} constellation;
+ 
+ 	//! Whether to track the HMD with 6dof SLAM or fallback to the `fusion` 3dof tracker
+diff --git a/src/xrt/drivers/wmr/wmr_interface.h b/src/xrt/drivers/wmr/wmr_interface.h
+index d21b3b4a9..026169c74 100644
+--- a/src/xrt/drivers/wmr/wmr_interface.h
++++ b/src/xrt/drivers/wmr/wmr_interface.h
+@@ -165,6 +165,10 @@ struct t_constellation_tracker;
+ struct t_constellation_tracker *
+ wmr_hmd_get_constellation_tracker(struct xrt_device *head);
+ 
++//! The list a controller goes on when it registers with that tracker.
++struct wmr_constellation_users *
++wmr_hmd_get_constellation_users(struct xrt_device *head);
++
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/src/xrt/targets/common/target_builder_wmr.c b/src/xrt/targets/common/target_builder_wmr.c
+index 0d2ebb4b1..99da7b827 100644
+--- a/src/xrt/targets/common/target_builder_wmr.c
++++ b/src/xrt/targets/common/target_builder_wmr.c
+@@ -316,14 +316,15 @@ wmr_open_system_impl(struct xrt_builder *xb,
+ 	// only for now, doesn't affect the pose either of these devices report.
+ 	struct t_constellation_tracker *constellation_tracker = wmr_hmd_get_constellation_tracker(head);
+ 	if (constellation_tracker != NULL) {
++		struct wmr_constellation_users *users = wmr_hmd_get_constellation_users(head);
+ 		if (left != NULL) {
+ 			wmr_controller_base_add_to_constellation_tracker((struct wmr_controller_base *)left,
+-			                                                 constellation_tracker,
++			                                                 constellation_tracker, users,
+ 			                                                 head->tracking_origin);
+ 		}
+ 		if (right != NULL) {
+ 			wmr_controller_base_add_to_constellation_tracker((struct wmr_controller_base *)right,
+-			                                                 constellation_tracker,
++			                                                 constellation_tracker, users,
+ 			                                                 head->tracking_origin);
+ 		}
+ 	}
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 53d2e1ddc..4361f69bd 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -93,7 +93,7 @@ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+ 	target_link_libraries(tests_wmr_heading_recovery PRIVATE drv_wmr drv_includes xrt-interfaces aux_math)
+ 	target_link_libraries(tests_wmr_output PRIVATE drv_wmr drv_includes xrt-interfaces xrt-external-cjson)
+ 	target_include_directories(tests_wmr_output PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+-	target_sources(tests_wmr_start PRIVATE tests_wmr_start_shim.c)
++	target_sources(tests_wmr_start PRIVATE tests_wmr_start_shim.c tests_wmr_start_hmd_shim.c)
+ 	target_link_libraries(tests_wmr_start PRIVATE drv_wmr drv_includes xrt-interfaces aux_os xrt-external-cjson)
+ 	target_include_directories(tests_wmr_start PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_link_libraries(
+diff --git a/tests/tests_wmr_builder_shim.c b/tests/tests_wmr_builder_shim.c
+index 576386c25..f7f34297b 100644
+--- a/tests/tests_wmr_builder_shim.c
++++ b/tests/tests_wmr_builder_shim.c
+@@ -76,6 +76,12 @@ wmr_hmd_get_constellation_tracker(struct xrt_device *xdev)
+ 	return NULL;
+ }
+ 
++struct wmr_constellation_users *
++wmr_hmd_get_constellation_users(struct xrt_device *xdev)
++{
++	return NULL;
++}
++
+ // Only referenced by t_builder_wmr_create, not used by the test.
+ xrt_result_t
+ t_builder_open_system_static_roles(struct xrt_builder *xb,
+diff --git a/tests/tests_wmr_start.cpp b/tests/tests_wmr_start.cpp
+index d4e75f43a..d08ac7a5e 100644
+--- a/tests/tests_wmr_start.cpp
++++ b/tests/tests_wmr_start.cpp
+@@ -337,3 +337,52 @@ TEST_CASE("wmr_start: without the option a silent controller has no device")
+ 	CHECK(xdev == NULL);
+ 	CHECK(ctrl.open_handles == 0);
+ }
++
++// The system devices are destroyed in order, the headset that owns the tracker first.
++TEST_CASE("wmr_start: a destroyed headset leaves no controller on the freed tracker")
++{
++	tests_wmr_start_reset_tracker();
++	FakeConfigDir config;
++	FakeController ctrl;
++
++	struct xrt_device *xdev = create_controller(ctrl, 5000);
++	check_started(ctrl, xdev);
++
++	struct xrt_tracking_origin origin = {};
++	struct xrt_device *head = tests_wmr_start_create_head_with(xdev, &origin);
++	CHECK(tests_wmr_start_devices_added() == 1);
++
++	xrt_device_destroy(&head);
++	CHECK(tests_wmr_start_devices_removed() == 1);
++	// The controller is still there and still answers.
++	CHECK(is_tracked(xdev));
++
++	xrt_device_destroy(&xdev);
++	CHECK(tests_wmr_start_devices_removed() == 1);
++	CHECK(tests_wmr_start_used_after_free() == 0);
++}
++
++TEST_CASE("wmr_start: a controller that wakes up after the headset is destroyed")
++{
++	tests_wmr_start_reset_tracker();
++	FakeConfigDir config;
++	FakeController ctrl;
++	ctrl.asleep = true;
++
++	struct xrt_device *xdev = create_controller(ctrl, 300);
++	REQUIRE(xdev != NULL);
++	CHECK(tests_wmr_start_pending(xdev));
++
++	struct xrt_tracking_origin origin = {};
++	struct xrt_device *head = tests_wmr_start_create_head_with(xdev, &origin);
++	xrt_device_destroy(&head);
++
++	ctrl.asleep = false;
++	// Long enough for a start thread that is still running to get there.
++	wait_for([&] { return tests_wmr_start_devices_added() != 0; }, 8000);
++
++	xrt_device_destroy(&xdev);
++	CHECK(tests_wmr_start_devices_added() == 0);
++	CHECK(tests_wmr_start_used_after_free() == 0);
++	CHECK(ctrl.open_handles == 0);
++}
+diff --git a/tests/tests_wmr_start_hmd_shim.c b/tests/tests_wmr_start_hmd_shim.c
+new file mode 100644
+index 000000000..0668a1270
+--- /dev/null
++++ b/tests/tests_wmr_start_hmd_shim.c
+@@ -0,0 +1,47 @@
++// Copyright 2026, brunduk
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Destroys a minimal headset with the real WMR code.
++ */
++
++#include "../src/xrt/drivers/wmr/wmr_hmd.c"
++
++#include "tests_wmr_start_shim.h"
++
++
++//! Stands in for the tracker's node, which lives in the headset's frame context.
++static struct xrt_frame_node tracker_node;
++
++static void
++tracker_node_break_apart(struct xrt_frame_node *node)
++{}
++
++static void
++tracker_node_destroy(struct xrt_frame_node *node)
++{
++	tests_wmr_start_free_tracker();
++}
++
++struct xrt_device *
++tests_wmr_start_create_head(struct t_constellation_tracker *tracker)
++{
++	struct wmr_hmd *wh = U_DEVICE_ALLOCATE(struct wmr_hmd, U_DEVICE_ALLOC_NO_FLAGS, 1, 0);
++
++	wh->log_level = U_LOGGING_WARN;
++	os_thread_helper_init(&wh->oth);
++	os_mutex_init(&wh->controller_status_lock);
++	os_cond_init(&wh->controller_status_cond);
++	os_mutex_init(&wh->hid_lock);
++	os_mutex_init(&wh->fusion.mutex);
++	m_imu_3dof_init(&wh->fusion.i3dof, 0);
++
++	wh->constellation.tracker = tracker;
++	tracker_node.break_apart = tracker_node_break_apart;
++	tracker_node.destroy = tracker_node_destroy;
++	xrt_frame_context_add(&wh->tracking.xfctx, &tracker_node);
++
++	wh->base.destroy = wmr_hmd_destroy;
++
++	return &wh->base;
++}
+diff --git a/tests/tests_wmr_start_shim.c b/tests/tests_wmr_start_shim.c
+index d2bb4c59d..333648dda 100644
+--- a/tests/tests_wmr_start_shim.c
++++ b/tests/tests_wmr_start_shim.c
+@@ -12,6 +12,8 @@
+ 
+ static int added;
+ static int removed;
++static int used_after_free;
++static bool freed;
+ static size_t added_leds;
+ 
+ static int
+@@ -20,6 +22,9 @@ fake_add_device(struct t_constellation_tracker *tracker,
+                 struct t_constellation_tracker_device *device,
+                 t_constellation_device_id_t *out_device_id)
+ {
++	if (freed) {
++		used_after_free++;
++	}
+ 	added_leds = params->led_model.led_count;
+ 	__atomic_add_fetch(&added, 1, __ATOMIC_SEQ_CST);
+ 	*out_device_id = 1;
+@@ -29,6 +34,9 @@ fake_add_device(struct t_constellation_tracker *tracker,
+ static int
+ fake_remove_device(struct t_constellation_tracker *tracker, t_constellation_device_id_t device)
+ {
++	if (freed) {
++		used_after_free++;
++	}
+ 	removed++;
+ 	return 0;
+ }
+@@ -37,12 +45,14 @@ fake_remove_device(struct t_constellation_tracker *tracker, t_constellation_devi
+ #define t_constellation_tracker_remove_device fake_remove_device
+ 
+ #include "../src/xrt/drivers/wmr/wmr_controller_base.c"
++#include "wmr/wmr_interface.h"
+ 
+ 
+ void
+ tests_wmr_start_reset_tracker(void)
+ {
+-	added = removed = 0;
++	added = removed = used_after_free = 0;
++	freed = false;
+ 	added_leds = 0;
+ }
+ 
+@@ -70,11 +80,35 @@ tests_wmr_start_pending(struct xrt_device *xdev)
+ 	return wmr_controller_base_start_pending((struct wmr_controller_base *)xdev);
+ }
+ 
++// Only handed to the fake functions above.
++static int fake_tracker;
++
++void
++tests_wmr_start_free_tracker(void)
++{
++	freed = true;
++}
++
++int
++tests_wmr_start_used_after_free(void)
++{
++	return used_after_free;
++}
++
+ void
+ tests_wmr_start_add_to_tracker(struct xrt_device *xdev, struct xrt_tracking_origin *origin)
+ {
+-	// Only handed to the fake functions above.
+-	static int tracker;
++	static struct wmr_constellation_users users;
++	wmr_controller_base_add_to_constellation_tracker(
++	    (struct wmr_controller_base *)xdev, (struct t_constellation_tracker *)&fake_tracker, &users, origin);
++}
++
++struct xrt_device *
++tests_wmr_start_create_head_with(struct xrt_device *xdev, struct xrt_tracking_origin *origin)
++{
++	struct xrt_device *head = tests_wmr_start_create_head((struct t_constellation_tracker *)&fake_tracker);
+ 	wmr_controller_base_add_to_constellation_tracker((struct wmr_controller_base *)xdev,
+-	                                                 (struct t_constellation_tracker *)&tracker, origin);
++	                                                 wmr_hmd_get_constellation_tracker(head),
++	                                                 wmr_hmd_get_constellation_users(head), origin);
++	return head;
+ }
+diff --git a/tests/tests_wmr_start_shim.h b/tests/tests_wmr_start_shim.h
+index eec3ec589..615b63cd7 100644
+--- a/tests/tests_wmr_start_shim.h
++++ b/tests/tests_wmr_start_shim.h
+@@ -26,6 +26,20 @@ tests_wmr_start_pending(struct xrt_device *xdev);
+ void
+ tests_wmr_start_add_to_tracker(struct xrt_device *xdev, struct xrt_tracking_origin *origin);
+ 
++//! A headset that owns the fake tracker, with the controller registered with it.
++struct xrt_device *
++tests_wmr_start_create_head_with(struct xrt_device *xdev, struct xrt_tracking_origin *origin);
++
++struct t_constellation_tracker;
++struct xrt_device *
++tests_wmr_start_create_head(struct t_constellation_tracker *tracker);
++
++//! The fake tracker is gone, calls into it from now on are counted.
++void
++tests_wmr_start_free_tracker(void);
++int
++tests_wmr_start_used_after_free(void);
++
+ #ifdef __cplusplus
+ }
+ #endif

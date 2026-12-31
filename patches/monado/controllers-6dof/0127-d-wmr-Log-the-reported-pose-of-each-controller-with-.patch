@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 06:17:11 -0300
+Subject: [PATCH] d/wmr: Log the reported pose of each controller, with its
+ name
+
+One counter shared by both hands always landed on the same hand, so a session's log never showed the left one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c | 10 +++++-----
+ src/xrt/drivers/wmr/wmr_controller_base.h |  2 ++
+ 2 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 4348b7ffe..06620d4da 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -1257,6 +1257,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	os_mutex_lock(&wcb->constellation.output_lock);
+ 	const uint64_t sample_count = wcb->constellation.sample_count;
+ 	const int64_t last_sample_ns = wcb->constellation.last_timestamp_ns;
++	const uint64_t call_count = ++wcb->constellation.tracked_pose_calls;
+ 	os_mutex_unlock(&wcb->constellation.output_lock);
+ 	int64_t constellation_sample_age_ns = at_timestamp_ns - last_sample_ns;
+ 	if (constellation_sample_age_ns < 0) {
+@@ -1453,14 +1454,13 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	// happens to be sitting on a multiple of 30 -- so it stayed completely silent whenever samples
+ 	// stopped arriving, i.e. exactly when the delta is worth reading. Gate on this device's own call
+ 	// count instead; sample_count > 0 still keeps it quiet until there is something to report.
+-	static uint64_t get_tracked_pose_call_count = 0;
+-	++get_tracked_pose_call_count;
+-	if (sample_count > 0 && get_tracked_pose_call_count % 90 == 0) {
++	// Per device: one counter shared by both hands always landed on the same one.
++	if (sample_count > 0 && call_count % 90 == 0) {
+ 		bool pos_tracked = (out_relation->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
+ 		WMR_INFO(wcb,
+-		        "get_tracked_pose: pos=(%.3f, %.3f, %.3f) position_tracked=%s at_ts=%lld "
++		        "get_tracked_pose [%s]: pos=(%.3f, %.3f, %.3f) position_tracked=%s at_ts=%lld "
+ 		        "last_sample_ts=%lld delta_ms=%.1f sample_count=%llu",
+-		        out_relation->pose.position.x, out_relation->pose.position.y,
++		        wcb->base.str, out_relation->pose.position.x, out_relation->pose.position.y,
+ 		        out_relation->pose.position.z, pos_tracked ? "yes" : "no (placeholder)",
+ 		        (long long)at_timestamp_ns, (long long)last_sample_ns,
+ 		        (double)(at_timestamp_ns - last_sample_ns) / 1e6,
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index b82fc7810..046fece8b 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -227,6 +227,8 @@ struct wmr_controller_base
+ 		struct m_filter_euro_vec3 pos_filter;
+ 		//! Set while the connection has lost the controller, no solve is stored then.
+ 		bool output_disconnected;
++		//! Calls to get_tracked_pose, throttles its log line per controller.
++		uint64_t tracked_pose_calls;
+ 		//! Newest sample in @ref output_history and the velocity estimated up to it.
+ 		int64_t output_last_ts_ns;
+ 		struct xrt_vec3 output_last_pos;

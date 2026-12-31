@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:54:59 -0300
+Subject: [PATCH] d/wmr: Do not extrapolate the tracker's prior twice under the
+ camera hold
+
+The velocity and IMU carry started at the last solve the output took, on top of
+a raw position that can be newer and from another camera: 2 cm at 1 m/s.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c | 15 ++++++++++++++-
+ tests/tests_wmr_output.cpp                | 13 +++++++++++++
+ 2 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 04cf361c7..aa2afd297 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -2680,12 +2680,25 @@ constellation_tracking_source_get_tracked_pose(struct t_constellation_tracker_tr
+ 		// the plain last position is the better place to search.
+ 		const int64_t max_gap_ns = (int64_t)debug_get_num_option_wmr_constellation_max_age_ms() * U_TIME_1MS_IN_NS;
+ 		if (valid && newest_ns != 0 && when_ns > newest_ns && when_ns - newest_ns < max_gap_ns) {
+-			int64_t ahead_ns = when_ns - newest_ns;
++			// Under WMR_CONTROLLER_POS_CAM_HOLD_MS the raw position can be newer than the solve the
++			// velocity comes from: only carry it on from its own timestamp.
++			int64_t from_ns = newest_ns;
++			int64_t raw_ns = 0;
++			struct xrt_space_relation raw;
++			if (debug_get_num_option_wmr_controller_pos_cam_hold_ms() > 0 &&
++			    m_relation_history_get_latest(wcb->constellation.relation_history, &raw_ns, &raw) &&
++			    raw_ns > from_ns) {
++				from_ns = raw_ns < when_ns ? raw_ns : when_ns;
++			}
++			int64_t ahead_ns = when_ns - from_ns;
+ 			if (debug_get_num_option_wmr_controller_imu_bridge_ms() > 0) {
+ 				// Same carry-on as the output path, so a reacquisition after a gap is
+ 				// searched where the IMU says the hand went, not along a straight line.
+ 				os_mutex_lock(&wcb->constellation.output_lock);
+ 				struct xrt_vec3 d = imu_bridge_carry_locked(wcb, when_ns);
++				if (from_ns > newest_ns) {
++					d = m_vec3_sub(d, imu_bridge_displacement_locked(wcb, newest_ns, from_ns, v));
++				}
+ 				os_mutex_unlock(&wcb->constellation.output_lock);
+ 				out_relation->pose.position = m_vec3_add(out_relation->pose.position, d);
+ 				return;
+diff --git a/tests/tests_wmr_output.cpp b/tests/tests_wmr_output.cpp
+index 54444e3dc..16d89d943 100644
+--- a/tests/tests_wmr_output.cpp
++++ b/tests/tests_wmr_output.cpp
+@@ -178,3 +178,16 @@ TEST_CASE("wmr controller output stays on one camera while it keeps solving")
+ 	CHECK(tests_wmr_output_get(t, T0 + 240 * MS).x == Catch::Approx(0.105f).margin(0.001));
+ 	tests_wmr_output_destroy(t);
+ }
++
++TEST_CASE("wmr controller prior does not count a held-off camera's motion twice")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	// 1 m/s. Camera 0 stops after 200 ms, camera 1 goes on inside the hold.
++	for (int ms = 0; ms <= 200; ms += 10) {
++		tests_wmr_output_solve_camera(t, T0 + ms * MS, ms * 0.001f, 0);
++	}
++	tests_wmr_output_solve_camera(t, T0 + 210 * MS, 0.210f, 1);
++	tests_wmr_output_solve_camera(t, T0 + 220 * MS, 0.220f, 1);
++	CHECK(tests_wmr_output_prior(t, T0 + 230 * MS).x == Catch::Approx(0.230f).margin(0.003));
++	tests_wmr_output_destroy(t);
++}

@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 05:36:44 -0300
+Subject: [PATCH] tests: Replay the recorded sessions' gravity gates in
+ ct_replay
+
+The sessions set only WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG=30, so the
+tracker gated candidates at 30 degrees and the driver ran its own gate at the
+14 degree default. The replay had a single 30 degree gate after delivery and
+did not implement get_trusted_gravity.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/ct_replay.cpp | 24 ++++++++++++++++++++----
+ 1 file changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/tests/ct_replay.cpp b/tests/ct_replay.cpp
+index 70fa8a8a4..d4b7ffe06 100644
+--- a/tests/ct_replay.cpp
++++ b/tests/ct_replay.cpp
+@@ -16,7 +16,7 @@
+  *    influence later priors, so it shows per sample differences, not how a session would evolve.
+  *  - `--prior replay` builds the prior from the replay's own accepted solves (closed loop), the same
+  *    way the WMR driver does it (relation history).
+- *  - The driver's gravity gate, yaw prior and yaw correction need the IMU fusion orientation.
++ *  - The tracker's and the driver's gravity gates, yaw prior and yaw correction need the IMU fusion orientation.
+  *    `--orient live` stands in for it with the orientation the live run found within 100 ms of the
+  *    sample: that leaks the live answer into the replay, and the gates are off where live found
+  *    nothing. `--orient none` runs without any of them. The yaw correction is never replayed.
+@@ -44,8 +44,9 @@ using namespace xrt::tracking::constellation;
+ 
+ namespace {
+ 
+-// The settings of the recorded sessions (driver side).
+-constexpr float GRAVITY_GATE_DEG = 30.f;
++// The settings of the recorded sessions. The driver's gate was not set, so it ran at its default.
++constexpr float DRIVER_GRAVITY_GATE_DEG = 14.f;  // WMR_CONSTELLATION_GRAVITY_GATE_DEG
++constexpr float TRACKER_GRAVITY_GATE_DEG = 30.f; // WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG
+ constexpr float YAW_PRIOR_DEG = 60.f;
+ constexpr uint32_t YAW_LOCK_AFTER = 13; // Accepted solves before the yaw prior engages.
+ constexpr float MAX_WORLD_RANGE_M = 1000.f;
+@@ -123,7 +124,7 @@ push_sample(t_constellation_tracker_device *tcd, t_constellation_tracker_sample
+ 		xrt_vec3 a = down_in_body(s->pose.orientation);
+ 		xrt_vec3 b = down_in_body(*ref);
+ 		float dot = std::clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1.f, 1.f);
+-		if (std::acos(dot) * 180.f / (float)M_PI > GRAVITY_GATE_DEG) {
++		if (std::acos(dot) * 180.f / (float)M_PI > DRIVER_GRAVITY_GATE_DEG) {
+ 			return;
+ 		}
+ 		if (d->accepted >= YAW_LOCK_AFTER) {
+@@ -184,6 +185,20 @@ get_trusted_orientation(t_constellation_tracker_tracking_source *src, int64_t wh
+ 	return true;
+ }
+ 
++//! The tracker's own gravity gate, rejects candidates before they are accepted.
++bool
++get_trusted_gravity(t_constellation_tracker_tracking_source *src, int64_t when_ns, xrt_vec3 *out, float *out_rad)
++{
++	ReplayDevice *d = container_of(src, ReplayDevice, source);
++	const xrt_quat *ref = d->reference(when_ns);
++	if (ref == nullptr) {
++		return false;
++	}
++	*out = down_in_body(*ref);
++	*out_rad = TRACKER_GRAVITY_GATE_DEG * (float)M_PI / 180.f;
++	return true;
++}
++
+ //! Stands in for t_rift_blobwatch: labels follow a blob ID from one frame of a camera to the next.
+ struct ReplayBlobwatch
+ {
+@@ -349,6 +364,7 @@ main(int argc, char **argv)
+ 		d->source = {};
+ 		d->source.get_tracked_pose = get_tracked_pose;
+ 		d->source.get_trusted_orientation = get_trusted_orientation;
++		d->source.get_trusted_gravity = get_trusted_gravity;
+ 		d->options = &opt;
+ 		d->accepted = 0;
+ 		m_relation_history_create(&d->history);

@@ -1,0 +1,571 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 18:13:17 -0300
+Subject: [PATCH] d/wmr: Leave a wrong trusted heading
+
+One solve with a small heading error was enough to trust a controller's heading
+for the whole session. When that solve was wrong, every correct one after it was
+rejected and the hand never showed up: worn, a left hand solvable in up to 99 % of
+the frames had none accepted, its heading 65 degrees off.
+
+Ask for eight frames in a row before trusting it, and replace it when rejected
+solves keep agreeing on another one while none is accepted.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/CMakeLists.txt             |   2 +
+ src/xrt/drivers/wmr/wmr_controller_base.c  |  41 +++---
+ src/xrt/drivers/wmr/wmr_controller_base.h  |   4 +
+ src/xrt/drivers/wmr/wmr_heading_recovery.c | 144 +++++++++++++++++++++
+ src/xrt/drivers/wmr/wmr_heading_recovery.h | 102 +++++++++++++++
+ tests/CMakeLists.txt                       |   3 +-
+ tests/tests_wmr_heading_recovery.cpp       | 142 ++++++++++++++++++++
+ 7 files changed, 420 insertions(+), 18 deletions(-)
+ create mode 100644 src/xrt/drivers/wmr/wmr_heading_recovery.c
+ create mode 100644 src/xrt/drivers/wmr/wmr_heading_recovery.h
+ create mode 100644 tests/tests_wmr_heading_recovery.cpp
+
+diff --git a/src/xrt/drivers/CMakeLists.txt b/src/xrt/drivers/CMakeLists.txt
+index 279a0942b..40311d50f 100644
+--- a/src/xrt/drivers/CMakeLists.txt
++++ b/src/xrt/drivers/CMakeLists.txt
+@@ -572,6 +572,8 @@ if(XRT_BUILD_DRIVER_WMR)
+ 		wmr/wmr_ctrl_exposure.h
+ 		wmr/wmr_source.c
+ 		wmr/wmr_source.h
++		wmr/wmr_heading_recovery.c
++		wmr/wmr_heading_recovery.h
+ 		wmr/wmr_tilt_recovery.c
+ 		wmr/wmr_tilt_recovery.h
+ 		)
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index d822f5bb2..476b8d6f2 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -1514,6 +1514,7 @@ wmr_controller_base_set_connected(struct wmr_controller_base *wcb, bool connecte
+ 		// known. Still locked, the yaw prior would reject every solve after the outage.
+ 		wcb->constellation.solve_yaw_locked = false;
+ 		wmr_tilt_recovery_reset(&wcb->constellation.tilt_recovery);
++		wmr_heading_recovery_reset(&wcb->constellation.heading_recovery);
+ 	}
+ 	output_set_connected(wcb, connected);
+ 	os_mutex_unlock(&wcb->data_lock);
+@@ -1991,10 +1992,23 @@ apply_solve_yaw_correction(struct wmr_controller_base *wcb,
+ 	// locked, trust any error (the boot offset can legitimately be up to 180). Once the
+ 	// error has been observed small (<15 deg = locked), a sudden huge error (>60 deg) is far
+ 	// more likely a ghost cluster than a real re-offset -- skip it rather than un-locking a
+-	// good heading. A REAL large re-offset cannot physically happen without a tracker reset.
+-	const float yaw_lock_rad = 15.0f * ((float)M_PI / 180.0f);
++	// good heading. Unless solves keep agreeing on that other heading while none is accepted: then
++	// the trusted one is wrong, see wmr_heading_recovery.h.
+ 	const float yaw_distrust_rad = 60.0f * ((float)M_PI / 180.0f);
++	struct wmr_heading_recovery *recovery = &wcb->constellation.heading_recovery;
++	float replace_rad = 0.0f;
+ 	if (wcb->constellation.solve_yaw_locked && fabsf(yaw_error_rad) > yaw_distrust_rad) {
++		uint32_t camera = (uint32_t)(sample->mosaic_index * 16 + sample->camera_index);
++		if (wmr_heading_recovery_rejected(recovery, sample->timestamp_ns, yaw_error_rad, &sample->pose.orientation,
++		                                  camera, &replace_rad)) {
++			struct xrt_quat turn = {0.f, sinf(replace_rad * 0.5f), 0.f, cosf(replace_rad * 0.5f)};
++			struct xrt_quat turned;
++			math_quat_rotate(&turn, &fusion_rot, &turned);
++			math_quat_normalize(&turned);
++			wcb->fusion.rot = turned;
++			WMR_INFO(wcb, "heading recovery [%s]: the trusted heading was wrong, turned it %.1f deg",
++			         wcb->base.str, (double)(replace_rad * 180.0 / M_PI));
++		}
+ 		os_mutex_unlock(&wcb->data_lock);
+ 		// Recorded with accepted=0 and step=0: these are the distrusted ghosts, and their own
+ 		// distribution against bias_age_ms is half the question. Dropping them here would leave
+@@ -2002,19 +2016,12 @@ apply_solve_yaw_correction(struct wmr_controller_base *wcb,
+ 		heading_csv_write(wcb, &row, yaw_error_rad, 0.0f, false);
+ 		return;
+ 	}
+-	// T223 (2026-08-19, docs/58): this is the ONLY place solve_yaw_locked is set, and only
+-	// wmr_controller_base_set_connected clears it, when the controller is lost. The distrust-window
+-	// return just above skips learning from a sample without touching the flag. So while the
+-	// controller stays connected the lock is monotonic: "locked" means "has ever converged", not
+-	// "is currently converged". That
+-	// was itself unverifiable before this patch -- T223 found 3900 accepted corrections and ZERO
+-	// WMR_CONSTELLATION_YAW_PRIOR_DEG rejections in the same worn session and could not tell
+-	// whether the prior gate was silently declining to engage (lock never formed) or engaging and
+-	// never finding a disagreement (lock formed and every sample agreed) -- those are opposite
+-	// diagnoses. Logging the transition below answers that question directly instead of by
+-	// inference from a downstream counter.
++	// This is the only place solve_yaw_locked is set, and only wmr_controller_base_set_connected
++	// clears it, when the controller is lost.
+ 	bool was_locked = wcb->constellation.solve_yaw_locked;
+-	if (fabsf(yaw_error_rad) < yaw_lock_rad) {
++	if (was_locked) {
++		wmr_heading_recovery_accepted(recovery, sample->timestamp_ns);
++	} else if (wmr_heading_recovery_may_lock(recovery, sample->timestamp_ns, yaw_error_rad)) {
+ 		wcb->constellation.solve_yaw_locked = true;
+ 	}
+ 	bool just_locked = wcb->constellation.solve_yaw_locked && !was_locked;
+@@ -2756,15 +2763,15 @@ constellation_tracking_source_get_trusted_orientation(struct t_constellation_tra
+ 	struct wmr_controller_base *wcb =
+ 	    container_of(tracking_source, struct wmr_controller_base, constellation.tracking_source);
+ 
+-	(void)when_ns; // Fusion is read live below; there is no history to predict forward from here.
+-
+ 	float yaw_prior_deg = debug_get_float_option_wmr_constellation_yaw_prior_deg();
+ 	if (yaw_prior_deg <= 0.0f) {
+ 		return false;
+ 	}
+ 
+ 	os_mutex_lock(&wcb->data_lock);
+-	bool locked = wcb->constellation.solve_yaw_locked;
++	bool locked = wcb->constellation.solve_yaw_locked &&
++	              !wmr_heading_recovery_free_search(&wcb->constellation.heading_recovery, when_ns);
++	// The fusion is read live, there is no history to predict forward from here.
+ 	struct xrt_quat fusion_rot = wcb->fusion.rot;
+ 	os_mutex_unlock(&wcb->data_lock);
+ 
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index 5baf8f01a..18973bf2f 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -26,6 +26,7 @@
+ 
+ #include "wmr_controller_protocol.h"
+ #include "wmr_config.h"
++#include "wmr_heading_recovery.h"
+ #include "wmr_tilt_recovery.h"
+ 
+ #include <stdio.h>
+@@ -205,6 +206,9 @@ struct wmr_controller_base
+ 		//! WMR_CONSTELLATION_TILT_RECOVERY, guarded by @ref wmr_controller_base::data_lock.
+ 		struct wmr_tilt_recovery tilt_recovery;
+ 
++		//! Decides when solve_yaw_locked is set and corrects a wrong heading. Guarded by data_lock.
++		struct wmr_heading_recovery heading_recovery;
++
+ 		//! What happened to the solves of the last second, logged once a second. Guarded by data_lock.
+ 		struct wmr_controller_gate_stats
+ 		{
+diff --git a/src/xrt/drivers/wmr/wmr_heading_recovery.c b/src/xrt/drivers/wmr/wmr_heading_recovery.c
+new file mode 100644
+index 000000000..2258f1fd6
+--- /dev/null
++++ b/src/xrt/drivers/wmr/wmr_heading_recovery.c
+@@ -0,0 +1,144 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  When to trust a controller's heading, see wmr_heading_recovery.h.
++ */
++
++#include "wmr_heading_recovery.h"
++
++#include "math/m_mathinclude.h"
++
++#include "util/u_time.h"
++
++#include <math.h>
++
++
++#define MS (int64_t)U_TIME_1MS_IN_NS
++#define RAD(deg) ((deg) * (float)M_PI / 180.0f)
++
++static float
++wrap(float rad)
++{
++	return atan2f(sinf(rad), cosf(rad));
++}
++
++static float
++turn_between(const struct xrt_quat *a, const struct xrt_quat *b)
++{
++	float dot = a->x * b->x + a->y * b->y + a->z * b->z + a->w * b->w;
++	return 2.0f * acosf(fminf(1.0f, fabsf(dot)));
++}
++
++void
++wmr_heading_recovery_reset(struct wmr_heading_recovery *r)
++{
++	r->count = 0;
++	r->next = 0;
++	r->last_good_ns = 0;
++	r->agreeing_frames = 0;
++	r->last_agreeing_ns = 0;
++}
++
++bool
++wmr_heading_recovery_may_lock(struct wmr_heading_recovery *r, int64_t ts_ns, float error_rad)
++{
++	if (fabsf(error_rad) >= RAD(WMR_HEADING_LOCK_DEG)) {
++		r->agreeing_frames = 0;
++		return false;
++	}
++	// Several cameras see the same frame.
++	if (ts_ns != r->last_agreeing_ns) {
++		r->last_agreeing_ns = ts_ns;
++		r->agreeing_frames++;
++	}
++	if (r->agreeing_frames < WMR_HEADING_LOCK_FRAMES) {
++		return false;
++	}
++	wmr_heading_recovery_accepted(r, ts_ns);
++	return true;
++}
++
++void
++wmr_heading_recovery_accepted(struct wmr_heading_recovery *r, int64_t ts_ns)
++{
++	if (ts_ns > r->last_good_ns) {
++		r->last_good_ns = ts_ns;
++	}
++	r->count = 0;
++	r->next = 0;
++}
++
++bool
++wmr_heading_recovery_free_search(const struct wmr_heading_recovery *r, int64_t ts_ns)
++{
++	if (r->last_good_ns == 0) {
++		return false;
++	}
++	int64_t lost_ns = ts_ns - r->last_good_ns - WMR_HEADING_RECOVERY_LOST_MS * MS;
++	return lost_ns >= 0 && (lost_ns / (WMR_HEADING_RECOVERY_PHASE_MS * MS)) % 2 == 0;
++}
++
++bool
++wmr_heading_recovery_rejected(struct wmr_heading_recovery *r,
++                              int64_t ts_ns,
++                              float error_rad,
++                              const struct xrt_quat *solve_rot,
++                              uint32_t camera,
++                              float *out_error_rad)
++{
++	r->solves[r->next].ts_ns = ts_ns;
++	r->solves[r->next].error_rad = error_rad;
++	r->solves[r->next].rot = *solve_rot;
++	r->solves[r->next].camera = camera;
++	r->next = (r->next + 1) % WMR_HEADING_RECOVERY_CAPACITY;
++	if (r->count < WMR_HEADING_RECOVERY_CAPACITY) {
++		r->count++;
++	}
++
++	if (ts_ns - r->last_good_ns < WMR_HEADING_RECOVERY_LOST_MS * MS) {
++		return false;
++	}
++
++	uint32_t in_window = 0, agree = 0, frames = 0;
++	int64_t first_ns = ts_ns, last_ns = ts_ns;
++	float sum = 0.0f, turned = 0.0f;
++	bool two_cameras = false;
++	int64_t seen[WMR_HEADING_RECOVERY_CAPACITY];
++
++	for (uint32_t i = 0; i < r->count; i++) {
++		int64_t age_ns = ts_ns - r->solves[i].ts_ns;
++		if (age_ns > WMR_HEADING_RECOVERY_WINDOW_MS * MS || age_ns < -WMR_HEADING_RECOVERY_WINDOW_MS * MS) {
++			continue;
++		}
++		in_window++;
++		float difference = wrap(r->solves[i].error_rad - error_rad);
++		if (fabsf(difference) > RAD(WMR_HEADING_RECOVERY_RADIUS_DEG)) {
++			continue;
++		}
++		agree++;
++		sum += difference;
++		first_ns = r->solves[i].ts_ns < first_ns ? r->solves[i].ts_ns : first_ns;
++		last_ns = r->solves[i].ts_ns > last_ns ? r->solves[i].ts_ns : last_ns;
++		turned = fmaxf(turned, turn_between(&r->solves[i].rot, solve_rot));
++		two_cameras = two_cameras || r->solves[i].camera != camera;
++
++		bool known = false;
++		for (uint32_t k = 0; k < frames && !known; k++) {
++			known = seen[k] == r->solves[i].ts_ns;
++		}
++		if (!known) {
++			seen[frames++] = r->solves[i].ts_ns;
++		}
++	}
++
++	if (frames < WMR_HEADING_RECOVERY_MIN_FRAMES || last_ns - first_ns < WMR_HEADING_RECOVERY_MIN_SPAN_MS * MS ||
++	    (float)agree < WMR_HEADING_RECOVERY_MIN_AGREE * (float)in_window ||
++	    (!two_cameras && turned < RAD(WMR_HEADING_RECOVERY_MIN_TURN_DEG))) {
++		return false;
++	}
++
++	*out_error_rad = wrap(error_rad + sum / (float)agree);
++	wmr_heading_recovery_accepted(r, ts_ns);
++	return true;
++}
+diff --git a/src/xrt/drivers/wmr/wmr_heading_recovery.h b/src/xrt/drivers/wmr/wmr_heading_recovery.h
+new file mode 100644
+index 000000000..c2e981077
+--- /dev/null
++++ b/src/xrt/drivers/wmr/wmr_heading_recovery.h
+@@ -0,0 +1,102 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  When to trust a controller's heading, and how to leave a wrong one.
++ *
++ * Once the heading of the IMU fusion is trusted, constellation solves that disagree with it by more than
++ * WMR_CONSTELLATION_YAW_PRIOR_DEG are rejected. If the heading was wrong when it was trusted, that rejects
++ * every correct solve for as long as the controller stays connected: the hand never shows up.
++ *
++ * So one small error is not enough to trust a heading, and solves that keep pointing at the same other
++ * heading, while no solve is accepted, replace it. A wrong solve does not keep the same heading error
++ * while the hand turns.
++ *
++ * Not thread safe, the caller locks.
++ */
++
++#pragma once
++
++#include "xrt/xrt_defines.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++//! Heading error that counts as agreeing.
++#define WMR_HEADING_LOCK_DEG 15.0f
++//! Camera frames in a row that must agree before the heading is trusted.
++#define WMR_HEADING_LOCK_FRAMES 8
++
++//! Rejected solves remembered.
++#define WMR_HEADING_RECOVERY_CAPACITY 48
++//! Only solves this close to the newest one are compared.
++#define WMR_HEADING_RECOVERY_WINDOW_MS 1500
++//! No solve may have been accepted for this long.
++#define WMR_HEADING_RECOVERY_LOST_MS 1000
++//! While lost, the tracker's search is free of the heading for this long, then bound to it as long.
++#define WMR_HEADING_RECOVERY_PHASE_MS 500
++//! Camera frames that must agree.
++#define WMR_HEADING_RECOVERY_MIN_FRAMES 8
++//! They must cover at least this much time.
++#define WMR_HEADING_RECOVERY_MIN_SPAN_MS 250
++//! Largest difference between an agreeing heading error and the newest one.
++#define WMR_HEADING_RECOVERY_RADIUS_DEG 8.0f
++//! Fraction of the solves in the window that must agree.
++#define WMR_HEADING_RECOVERY_MIN_AGREE 0.7f
++//! The agreeing solves must come from two cameras, or the hand must have turned at least this much.
++#define WMR_HEADING_RECOVERY_MIN_TURN_DEG 15.0f
++
++struct wmr_heading_recovery
++{
++	struct
++	{
++		int64_t ts_ns;
++		float error_rad;
++		struct xrt_quat rot;
++		uint32_t camera;
++	} solves[WMR_HEADING_RECOVERY_CAPACITY];
++	uint32_t count;
++	uint32_t next;
++
++	//! Last accepted solve, or when the heading was trusted. 0 before.
++	int64_t last_good_ns;
++
++	//! Frames in a row with a small error, before the heading is trusted.
++	uint32_t agreeing_frames;
++	int64_t last_agreeing_ns;
++};
++
++void
++wmr_heading_recovery_reset(struct wmr_heading_recovery *r);
++
++//! A solve while the heading is not trusted yet. Returns true when it can be from now on.
++bool
++wmr_heading_recovery_may_lock(struct wmr_heading_recovery *r, int64_t ts_ns, float error_rad);
++
++//! A solve agreed with the trusted heading.
++void
++wmr_heading_recovery_accepted(struct wmr_heading_recovery *r, int64_t ts_ns);
++
++//! Should the tracker search without the trusted heading now? It would never deliver another heading otherwise.
++bool
++wmr_heading_recovery_free_search(const struct wmr_heading_recovery *r, int64_t ts_ns);
++
++/*!
++ * A solve disagreed with the trusted heading.
++ *
++ * @param error_rad     Heading of the solve minus the trusted one.
++ * @param solve_rot     Orientation of the solve.
++ * @param out_error_rad Set when returning true: turn the trusted heading by this much.
++ */
++bool
++wmr_heading_recovery_rejected(struct wmr_heading_recovery *r,
++                              int64_t ts_ns,
++                              float error_rad,
++                              const struct xrt_quat *solve_rot,
++                              uint32_t camera,
++                              float *out_error_rad);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 13ed46c53..447398c64 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -27,7 +27,7 @@ set(tests
+     tests_vec3_angle
+ 	)
+ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+-	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_output tests_wmr_tilt_recovery)
++	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_heading_recovery tests_wmr_output tests_wmr_tilt_recovery)
+ endif()
+ if(XRT_HAVE_D3D11)
+ 	list(APPEND tests tests_aux_d3d_d3d11 tests_comp_client_d3d11)
+@@ -87,6 +87,7 @@ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+ 	target_link_libraries(tests_wmr_ctrl_exposure PRIVATE drv_wmr drv_includes xrt-interfaces aux_os)
+ 	target_sources(tests_wmr_output PRIVATE tests_wmr_output_shim.c)
+ 	target_link_libraries(tests_wmr_tilt_recovery PRIVATE drv_wmr drv_includes xrt-interfaces aux_math)
++	target_link_libraries(tests_wmr_heading_recovery PRIVATE drv_wmr drv_includes xrt-interfaces aux_math)
+ 	target_link_libraries(tests_wmr_output PRIVATE drv_wmr drv_includes xrt-interfaces xrt-external-cjson)
+ 	target_include_directories(tests_wmr_output PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_link_libraries(
+diff --git a/tests/tests_wmr_heading_recovery.cpp b/tests/tests_wmr_heading_recovery.cpp
+new file mode 100644
+index 000000000..b30efb8d3
+--- /dev/null
++++ b/tests/tests_wmr_heading_recovery.cpp
+@@ -0,0 +1,142 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  When a controller's heading is trusted, and how a wrong one is replaced.
++ */
++
++#include "catch_amalgamated.hpp"
++
++#include "math/m_api.h"
++#include "util/u_time.h"
++#include "wmr/wmr_heading_recovery.h"
++
++#include <cmath>
++
++namespace {
++
++constexpr int64_t MS = U_TIME_1MS_IN_NS;
++
++float
++rad(float deg)
++{
++	return deg * (float)M_PI / 180.f;
++}
++
++struct Hand
++{
++	wmr_heading_recovery r = {};
++	int64_t ts = 10000 * MS;
++	float turned_deg = 0;
++	float turn_per_frame_deg = 2;
++	float replaced_deg = NAN;
++
++	Hand()
++	{
++		wmr_heading_recovery_reset(&r);
++		wmr_heading_recovery_accepted(&r, ts);
++	}
++
++	//! One rejected solve every 11 ms, returns true when the heading was replaced.
++	bool
++	reject(int frames, float error_deg, float spread_deg = 0, uint32_t cameras = 1)
++	{
++		for (int i = 0; i < frames; i++) {
++			ts += 11 * MS;
++			turned_deg += turn_per_frame_deg;
++			xrt_vec3 axis = {1, 0, 0};
++			xrt_quat rot;
++			math_quat_from_angle_vector(rad(turned_deg), &axis, &rot);
++			float error = rad(error_deg + spread_deg * sinf(i * 2.4f)), out = 0;
++			if (wmr_heading_recovery_rejected(&r, ts, error, &rot, i % cameras, &out)) {
++				replaced_deg = out * 180.f / (float)M_PI;
++				return true;
++			}
++		}
++		return false;
++	}
++};
++
++} // namespace
++
++TEST_CASE("wmr_heading_recovery trusts a heading only after several frames")
++{
++	wmr_heading_recovery r = {};
++	int64_t ts = MS;
++
++	SECTION("one small error is not enough")
++	{
++		CHECK_FALSE(wmr_heading_recovery_may_lock(&r, ts, rad(-10.5f)));
++		CHECK_FALSE(wmr_heading_recovery_may_lock(&r, ts + 11 * MS, rad(65)));
++		CHECK(r.agreeing_frames == 0);
++	}
++
++	SECTION("cameras that share a frame count once")
++	{
++		for (int i = 0; i < 20; i++) {
++			CHECK_FALSE(wmr_heading_recovery_may_lock(&r, ts, rad(1)));
++		}
++	}
++
++	SECTION("frames in a row are")
++	{
++		int needed = 1;
++		while (!wmr_heading_recovery_may_lock(&r, ts += 11 * MS, rad(5)) && needed < 100) {
++			needed++;
++		}
++		CHECK(needed == WMR_HEADING_LOCK_FRAMES);
++		CHECK(r.last_good_ns == ts);
++	}
++}
++
++TEST_CASE("wmr_heading_recovery replaces a wrong heading")
++{
++	Hand h;
++
++	SECTION("after the loss, by the agreed error")
++	{
++		REQUIRE(h.reject(400, 65, 1.5f));
++		CHECK(h.replaced_deg == Catch::Approx(65).margin(2));
++		CHECK(h.ts - 10000 * MS >= WMR_HEADING_RECOVERY_LOST_MS * MS);
++		CHECK(h.ts - 10000 * MS < 1200 * MS);
++	}
++
++	SECTION("across the 180 degree wrap")
++	{
++		REQUIRE(h.reject(400, 180, 5));
++		CHECK(std::fabs(h.replaced_deg) == Catch::Approx(180).margin(4));
++	}
++
++	SECTION("not while other solves are accepted")
++	{
++		for (int i = 0; i < 40; i++) {
++			CHECK_FALSE(h.reject(20, 65));
++			wmr_heading_recovery_accepted(&h.r, h.ts);
++		}
++	}
++
++	SECTION("not when the errors do not agree")
++	{
++		CHECK_FALSE(h.reject(400, 100, 40));
++	}
++
++	SECTION("not for a still hand seen by one camera, a wrong solve can repeat there")
++	{
++		h.turn_per_frame_deg = 0;
++		CHECK_FALSE(h.reject(400, 65));
++		CHECK(h.reject(400, 65, 0, 2));
++	}
++}
++
++TEST_CASE("wmr_heading_recovery frees the search in turns while lost")
++{
++	wmr_heading_recovery r = {};
++	CHECK_FALSE(wmr_heading_recovery_free_search(&r, 50000 * MS));
++
++	int64_t good = 10000 * MS;
++	wmr_heading_recovery_accepted(&r, good);
++	CHECK_FALSE(wmr_heading_recovery_free_search(&r, good + 999 * MS));
++	CHECK(wmr_heading_recovery_free_search(&r, good + 1001 * MS));
++	CHECK_FALSE(wmr_heading_recovery_free_search(&r, good + 1501 * MS));
++	CHECK(wmr_heading_recovery_free_search(&r, good + 2001 * MS));
++}

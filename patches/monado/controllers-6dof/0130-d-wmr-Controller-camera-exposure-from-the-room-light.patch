@@ -1,0 +1,1270 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:01:24 -0300
+Subject: [PATCH] d/wmr: Controller camera exposure from the room light, with a
+ live control file
+
+In daylight the fixed 6000 us controller exposure gave 64 to 180 blobs per frame and tracking
+failed, at night indoors the same value worked.
+
+Off unless WMR_CONTROLLER_CAM_EXPOSURE_FILE names a file (and the constellation controllers are on).
+The file holds "auto <0.25..4>" or "manual <60..9000>" and is read once a second. "<file>.status"
+reports mode, requested and read back exposure, light, blobs, trim and solve rates.
+
+Auto takes the light from the head tracking images and their exposure and gain, maps it to 700 to
+6000 us, and only trims downwards on too many blobs. It holds while both hands are solved well,
+a change by the wearer does not. Gain stays fixed.
+
+The light values of the table are guesses. Changing the controller exposure slots while streaming
+has not been tried on hardware.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/auxiliary/util/u_autoexpgain.c    |  10 +
+ src/xrt/auxiliary/util/u_autoexpgain.h    |   4 +
+ src/xrt/drivers/CMakeLists.txt            |   2 +
+ src/xrt/drivers/wmr/wmr_camera.c          | 186 ++++++++++++
+ src/xrt/drivers/wmr/wmr_camera.h          |  11 +
+ src/xrt/drivers/wmr/wmr_controller_base.c |   2 +
+ src/xrt/drivers/wmr/wmr_ctrl_exposure.c   | 326 ++++++++++++++++++++++
+ src/xrt/drivers/wmr/wmr_ctrl_exposure.h   | 135 +++++++++
+ src/xrt/drivers/wmr/wmr_source.c          |  36 +++
+ tests/CMakeLists.txt                      |   3 +-
+ tests/tests_wmr_ctrl_exposure.cpp         | 281 +++++++++++++++++++
+ 11 files changed, 995 insertions(+), 1 deletion(-)
+ create mode 100644 src/xrt/drivers/wmr/wmr_ctrl_exposure.c
+ create mode 100644 src/xrt/drivers/wmr/wmr_ctrl_exposure.h
+ create mode 100644 tests/tests_wmr_ctrl_exposure.cpp
+
+diff --git a/src/xrt/auxiliary/util/u_autoexpgain.c b/src/xrt/auxiliary/util/u_autoexpgain.c
+index c064f3132..e05fa9f89 100644
+--- a/src/xrt/auxiliary/util/u_autoexpgain.c
++++ b/src/xrt/auxiliary/util/u_autoexpgain.c
+@@ -101,6 +101,9 @@ struct u_autoexpgain
+ 	//! images with a good enough `brightness` value.
+ 	float current_score;
+ 
++	//! Mean intensity of the last image.
++	float mean;
++
+ 	//! Scores further than `threshold` from the target score will trigger a
+ 	//! `brightness` update.
+ 	float threshold;
+@@ -351,6 +354,7 @@ get_score(struct u_autoexpgain *aeg, struct xrt_frame *xf)
+ 		mean += (float)i * histogram[i];
+ 	}
+ 	mean /= samples_count;
++	aeg->mean = mean;
+ 
+ 	float score = 0;
+ 
+@@ -498,6 +502,12 @@ u_autoexpgain_update(struct u_autoexpgain *aeg, struct xrt_frame *xf)
+ 	update_expgain(aeg);
+ }
+ 
++float
++u_autoexpgain_get_mean(struct u_autoexpgain *aeg)
++{
++	return aeg->mean;
++}
++
+ float
+ u_autoexpgain_get_exposure(struct u_autoexpgain *aeg)
+ {
+diff --git a/src/xrt/auxiliary/util/u_autoexpgain.h b/src/xrt/auxiliary/util/u_autoexpgain.h
+index 957db5e0a..52be41145 100644
+--- a/src/xrt/auxiliary/util/u_autoexpgain.h
++++ b/src/xrt/auxiliary/util/u_autoexpgain.h
+@@ -45,6 +45,10 @@ u_autoexpgain_add_vars(struct u_autoexpgain *aeg, void *root, char *prefix);
+ void
+ u_autoexpgain_update(struct u_autoexpgain *aeg, struct xrt_frame *xf);
+ 
++//! Mean intensity, 0 to 255, of the last image given to @ref u_autoexpgain_update.
++float
++u_autoexpgain_get_mean(struct u_autoexpgain *aeg);
++
+ //! Get currently computed exposure value in usecs.
+ float
+ u_autoexpgain_get_exposure(struct u_autoexpgain *aeg);
+diff --git a/src/xrt/drivers/CMakeLists.txt b/src/xrt/drivers/CMakeLists.txt
+index 085012175..99300d2c7 100644
+--- a/src/xrt/drivers/CMakeLists.txt
++++ b/src/xrt/drivers/CMakeLists.txt
+@@ -568,6 +568,8 @@ if(XRT_BUILD_DRIVER_WMR)
+ 		wmr/wmr_protocol.h
+ 		wmr/wmr_controller_protocol.c
+ 		wmr/wmr_controller_protocol.h
++		wmr/wmr_ctrl_exposure.c
++		wmr/wmr_ctrl_exposure.h
+ 		wmr/wmr_source.c
+ 		wmr/wmr_source.h
+ 		)
+diff --git a/src/xrt/drivers/wmr/wmr_camera.c b/src/xrt/drivers/wmr/wmr_camera.c
+index ca8b90685..32d125628 100644
+--- a/src/xrt/drivers/wmr/wmr_camera.c
++++ b/src/xrt/drivers/wmr/wmr_camera.c
+@@ -27,6 +27,7 @@
+ #include "wmr_config.h"
+ #include "wmr_protocol.h"
+ #include "wmr_camera.h"
++#include "wmr_ctrl_exposure.h"
+ 
+ #include <libusb.h>
+ #include <stdlib.h>
+@@ -184,10 +185,131 @@ struct wmr_camera
+ 	struct xrt_frame_sink *cam_sinks[WMR_MAX_CAMERAS]; //!< Downstream sinks to push tracking frames to
+ 	struct xrt_frame_sink *ctrl_cam_sinks[WMR_MAX_CAMERAS]; //!< Downstream sinks for controller-tracking frames
+ 
++	//! Exposure of the controller frames from the room light, see @ref wmr_ctrl_exposure.
++	struct
++	{
++		bool enabled; //!< WMR_CONTROLLER_CAM_EXPOSURE_FILE is set
++		struct os_thread_helper thread;
++		struct wmr_ctrl_exposure_feedback feedback;
++		struct wmr_ctrl_exposure state; //!< Only used by @ref thread
++		uint16_t static_us;             //!< WMR_CONTROLLER_CAM_EXPOSURE_US, sent at open
++		uint8_t gain;
++		xrt_atomic_s32_t read_back_us; //!< From the last controller frame header
++		bool header_confirmed;         //!< A header matched @ref static_us, only used by the USB thread
++	} ctrl_exposure;
++
+ 	enum u_logging_level log_level;
+ };
+ 
+ 
++/*
++ *
++ * Controller exposure thread.
++ *
++ */
++
++//! Sleeps about one second, returns false as soon as the thread has to stop.
++static bool
++ctrl_exposure_wait(struct os_thread_helper *oth)
++{
++	for (int i = 0; i < 10; i++) {
++		if (!os_thread_helper_is_running(oth)) {
++			return false;
++		}
++		os_nanosleep(100 * U_TIME_1MS_IN_NS);
++	}
++	return os_thread_helper_is_running(oth);
++}
++
++static void
++ctrl_exposure_send(struct wmr_camera *cam, uint16_t exposure)
++{
++	for (int i = 0; i < cam->tcam_count; i++) {
++		const struct wmr_camera_config *config = &cam->tcam_confs[i];
++		if (wmr_camera_set_ctrl_exposure_gain(cam, config->location, exposure, cam->ctrl_exposure.gain) != 0) {
++			WMR_CAM_ERROR(cam, "Failed to set controller-tracking exposure and gain for camera %d", i);
++		}
++	}
++}
++
++static void *
++wmr_cam_ctrl_exposure_thread(void *ptr)
++{
++	U_TRACE_SET_THREAD_NAME("WMR: Ctrl exposure");
++
++	struct wmr_camera *cam = ptr;
++	struct wmr_ctrl_exposure *state = &cam->ctrl_exposure.state;
++	const char *path = wmr_ctrl_exposure_file_path();
++
++	// A restarted stream gets the value that was in use before.
++	if (state->current_us != cam->ctrl_exposure.static_us) {
++		ctrl_exposure_send(cam, state->current_us);
++	}
++
++	int32_t solves[2] = {wmr_ctrl_exposure_solve_count(0), wmr_ctrl_exposure_solve_count(1)};
++	int64_t last_ns = os_monotonic_get_ns();
++	bool report_read_back = false;
++
++	while (ctrl_exposure_wait(&cam->ctrl_exposure.thread)) {
++		struct wmr_ctrl_exposure_input in = {.now_ns = os_monotonic_get_ns()};
++		int read_back = xrt_atomic_s32_load(&cam->ctrl_exposure.read_back_us);
++
++		if (report_read_back) {
++			WMR_CAM_INFO(cam, "Controller exposure: requested %u us, frames read back %d us",
++			             state->current_us, read_back);
++			report_read_back = false;
++		}
++
++		struct wmr_ctrl_exposure_control control;
++		if (wmr_ctrl_exposure_read_file(path, &control)) {
++			wmr_ctrl_exposure_set_control(state, &control);
++		}
++
++		wmr_ctrl_exposure_feedback_take(&cam->ctrl_exposure.feedback, &in);
++
++		float dt_s = (float)(in.now_ns - last_ns) / (float)U_TIME_1S_IN_NS;
++		float rate[2];
++		for (int hand = 0; hand < 2; hand++) {
++			int32_t count = wmr_ctrl_exposure_solve_count(hand);
++			rate[hand] = (float)(count - solves[hand]) / dt_s;
++			solves[hand] = count;
++		}
++		last_ns = in.now_ns;
++		in.hands_good = rate[0] >= WMR_CTRL_EXPOSURE_SOLVES_GOOD && rate[1] >= WMR_CTRL_EXPOSURE_SOLVES_GOOD;
++
++		uint16_t previous = state->current_us;
++		if (wmr_ctrl_exposure_step(state, &in)) {
++			ctrl_exposure_send(cam, state->current_us);
++			WMR_CAM_INFO(cam,
++			             "Controller exposure: requested %u us (was %u), %s, light %.0f, blobs %.0f, "
++			             "trim %.2f",
++			             state->current_us, previous, state->control.manual ? "manual" : "auto",
++			             state->light, in.blobs, state->trim);
++			report_read_back = true;
++		}
++
++		char status[512];
++		(void)snprintf(status, sizeof(status),
++		               "mode %s %.2f\n"
++		               "requested_us %u\n"
++		               "read_back_us %d\n"
++		               "light %.0f\n"
++		               "blobs %.0f\n"
++		               "trim %.2f\n"
++		               "solves_per_s %.0f %.0f\n",
++		               state->control.manual ? "manual" : "auto",
++		               state->control.manual ? (float)state->control.manual_us : state->control.multiplier,
++		               state->current_us, read_back, state->light, in.blobs_valid ? in.blobs : -1.0f,
++		               state->trim, rate[0], rate[1]);
++		if (!wmr_ctrl_exposure_write_status(path, status)) {
++			WMR_CAM_DEBUG(cam, "Could not write %s.status", path);
++		}
++	}
++
++	return NULL;
++}
++
++
+ /*
+  *
+  * Helper functions.
+@@ -473,6 +595,24 @@ img_xfer_cb(struct libusb_transfer *xfer)
+ 		xf->timestamp = (int64_t)mid_exposure_ts;
+ 	}
+ 
++	if (!slam_tracking_frame && cam->ctrl_exposure.enabled) {
++		xrt_atomic_s32_store(&cam->ctrl_exposure.read_back_us, exposure);
++
++		/*
++		 * The stamp is mid-slot whatever the exposure is, while the middle of the exposure moves
++		 * with it (up to 2.65 ms between 6000 and 700 us). Shift by the difference to the value
++		 * the stream started with, so changes do not add a time error to the solves.
++		 * Only once a header has shown the starting value, in case it does not read as sent.
++		 */
++		if (abs((int)exposure - (int)cam->ctrl_exposure.static_us) <= cam->ctrl_exposure.static_us / 20) {
++			cam->ctrl_exposure.header_confirmed = true;
++		}
++		if (cam->ctrl_exposure.header_confirmed && exposure >= WMR_MIN_EXPOSURE &&
++		    exposure <= WMR_MAX_EXPOSURE) {
++			xf->timestamp -= ((int64_t)cam->ctrl_exposure.static_us - exposure) * 1000 / 2;
++		}
++	}
++
+ 	cam->last_frame_ts = frame_start_ts;
+ 	cam->last_seq = seq;
+ 
+@@ -579,6 +719,16 @@ wmr_camera_open(struct wmr_camera_open_config *config)
+ 		return NULL;
+ 	}
+ 
++	if (debug_get_bool_option_wmr_constellation_controllers() && wmr_ctrl_exposure_file_path() != NULL) {
++		if (os_thread_helper_init(&cam->ctrl_exposure.thread) != 0 ||
++		    wmr_ctrl_exposure_feedback_init(&cam->ctrl_exposure.feedback) != 0) {
++			WMR_CAM_ERROR(cam, "Failed to initialise threading");
++			wmr_camera_free(cam);
++			return NULL;
++		}
++		cam->ctrl_exposure.enabled = true;
++	}
++
+ 	res = libusb_init(&cam->ctx);
+ 	if (res < 0) {
+ 		goto fail;
+@@ -654,6 +804,13 @@ wmr_camera_open(struct wmr_camera_open_config *config)
+ 			WMR_CAM_INFO(cam, "Controller-tracking exposure/gain OVERRIDE: %u/%u (defaults %u/%u)",
+ 			             ctrl_exposure, ctrl_gain, DEFAULT_CTRL_EXPOSURE, DEFAULT_CTRL_GAIN);
+ 		}
++		cam->ctrl_exposure.static_us = ctrl_exposure;
++		cam->ctrl_exposure.gain = ctrl_gain;
++		wmr_ctrl_exposure_init(&cam->ctrl_exposure.state, ctrl_exposure);
++		if (cam->ctrl_exposure.enabled) {
++			WMR_CAM_INFO(cam, "Controller exposure follows the room light, control file %s",
++			             wmr_ctrl_exposure_file_path());
++		}
+ 		for (int i = 0; i < cam->tcam_count; i++) {
+ 			const struct wmr_camera_config *config = &cam->tcam_confs[i];
+ 			bool status = wmr_camera_set_ctrl_exposure_gain(cam, config->location, ctrl_exposure,
+@@ -744,6 +901,11 @@ wmr_camera_free(struct wmr_camera *cam)
+ 		cam->ctx = NULL;
+ 	}
+ 
++	if (cam->ctrl_exposure.enabled) {
++		os_thread_helper_destroy(&cam->ctrl_exposure.thread);
++		wmr_ctrl_exposure_feedback_destroy(&cam->ctrl_exposure.feedback);
++	}
++
+ 	os_mutex_destroy(&cam->xfer_lock);
+ 
+ 	// Tidy the variable tracking.
+@@ -807,6 +969,11 @@ wmr_camera_start(struct wmr_camera *cam)
+ 		}
+ 	}
+ 
++	if (cam->ctrl_exposure.enabled &&
++	    os_thread_helper_start(&cam->ctrl_exposure.thread, wmr_cam_ctrl_exposure_thread, cam) != 0) {
++		WMR_CAM_WARN(cam, "Failed to start the controller exposure thread");
++	}
++
+ 	WMR_CAM_INFO(cam, "WMR camera started");
+ 
+ 	return true;
+@@ -838,6 +1005,11 @@ wmr_camera_stop(struct wmr_camera *cam)
+ 	cam->running = false;
+ 	os_mutex_unlock(&cam->xfer_lock);
+ 
++	// Before the camera is told to stop, so no exposure command follows that.
++	if (cam->ctrl_exposure.enabled) {
++		os_thread_helper_stop_and_wait(&cam->ctrl_exposure.thread);
++	}
++
+ 	// A transfer whose callback is executing right now is not in flight and is not found by the cancel;
+ 	// that callback sees running == false and retires the transfer instead of resubmitting it.
+ 	for (i = 0; i < NUM_XFERS; i++) {
+@@ -897,6 +1069,12 @@ update_expgain(struct wmr_camera *cam, struct xrt_frame **frames)
+ 		if (!ceg->manual_control && frames != NULL && frames[i] != NULL) {
+ 			if (!cam->unify_expgains || i == 0) {
+ 				u_autoexpgain_update(ceg->aeg, frames[i]);
++				if (cam->ctrl_exposure.enabled) {
++					// Against the values last sent, the new ones are not in an image yet.
++					float light = wmr_ctrl_exposure_light(u_autoexpgain_get_mean(ceg->aeg),
++					                                      ceg->last_exposure, ceg->last_gain);
++					wmr_ctrl_exposure_feedback_add_light(&cam->ctrl_exposure.feedback, light);
++				}
+ 				ceg->exposure = (uint16_t)u_autoexpgain_get_exposure(ceg->aeg);
+ 				ceg->gain = (uint8_t)u_autoexpgain_get_gain(ceg->aeg);
+ 			} else {
+@@ -931,6 +1109,14 @@ wmr_camera_set_ctrl_exposure_gain(struct wmr_camera *cam, uint8_t camera_id, uin
+ 	return wmr_camera_set_exposure_gain(cam, camera_id + 2, exposure, gain);
+ }
+ 
++void
++wmr_camera_report_ctrl_blobs(struct wmr_camera *cam, int camera, uint32_t num_blobs)
++{
++	if (cam->ctrl_exposure.enabled) {
++		wmr_ctrl_exposure_feedback_add_blobs(&cam->ctrl_exposure.feedback, camera, num_blobs);
++	}
++}
++
+ int
+ wmr_camera_set_exposure_gain(struct wmr_camera *cam, uint8_t camera_id, uint16_t exposure, uint8_t gain)
+ {
+diff --git a/src/xrt/drivers/wmr/wmr_camera.h b/src/xrt/drivers/wmr/wmr_camera.h
+index f840d14ed..4d99fe9fd 100644
+--- a/src/xrt/drivers/wmr/wmr_camera.h
++++ b/src/xrt/drivers/wmr/wmr_camera.h
+@@ -50,6 +50,10 @@ wmr_camera_start(struct wmr_camera *cam);
+ bool
+ wmr_camera_stop(struct wmr_camera *cam);
+ 
++//! Blob count of one controller frame of one camera, input of the controller exposure. Any thread.
++void
++wmr_camera_report_ctrl_blobs(struct wmr_camera *cam, int camera, uint32_t num_blobs);
++
+ /*!
+  * Set manual exposure and gain values
+  *
+@@ -87,6 +91,13 @@ wmr_camera_stop(struct wmr_camera *cam)
+ 	(void)cam;
+ 	return false;
+ }
++static inline void
++wmr_camera_report_ctrl_blobs(struct wmr_camera *cam, int camera, uint32_t num_blobs)
++{
++	(void)cam;
++	(void)camera;
++	(void)num_blobs;
++}
+ static inline int
+ wmr_camera_set_exposure_gain(struct wmr_camera *cam, uint8_t camera_id, uint16_t exposure, uint8_t gain)
+ {
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 1f2b4aad9..07598e2cc 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -28,6 +28,7 @@
+ 
+ #include "wmr_common.h"
+ #include "wmr_controller_base.h"
++#include "wmr_ctrl_exposure.h"
+ #include "wmr_config_key.h"
+ 
+ #include <ctype.h>
+@@ -2409,6 +2410,7 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	if (!wcb->constellation.output_disconnected) {
+ 		m_relation_history_push(wcb->constellation.relation_history, &relation, sample->timestamp_ns);
+ 		output_history_push_locked(wcb, &relation, sample->timestamp_ns);
++		wmr_ctrl_exposure_count_solve(wcb->base.device_type == XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER ? 0 : 1);
+ 	}
+ 
+ 	wcb->constellation.last_pose = sample->pose;
+diff --git a/src/xrt/drivers/wmr/wmr_ctrl_exposure.c b/src/xrt/drivers/wmr/wmr_ctrl_exposure.c
+new file mode 100644
+index 000000000..3443938e0
+--- /dev/null
++++ b/src/xrt/drivers/wmr/wmr_ctrl_exposure.c
+@@ -0,0 +1,326 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Controller-tracking camera exposure from the room light, with a live control file.
++ * @ingroup drv_wmr
++ */
++
++#include "xrt/xrt_compiler.h"
++
++#include "math/m_api.h"
++#include "util/u_debug.h"
++#include "util/u_time.h"
++
++#include "wmr_protocol.h"
++#include "wmr_ctrl_exposure.h"
++
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++DEBUG_GET_ONCE_OPTION(wmr_ctrl_exposure_file, "WMR_CONTROLLER_CAM_EXPOSURE_FILE", NULL)
++
++//! Exposure range of the automatic value before the wearer's multiplier.
++#define AUTO_MIN_US 700.0f
++#define AUTO_MAX_US 6000.0f
++//! Automatic changes smaller than this ratio are not made.
++#define DEADBAND_RATIO 1.3f
++#define TRIM_STEP 0.7f
++//! The trim is dropped when the light falls below this fraction of the light it was made in.
++#define TRIM_RELEASE 0.5f
++#define MIN_CHANGE_INTERVAL_NS (1 * (int64_t)U_TIME_1S_IN_NS)
++//! Time for the blob counts to reflect the last change before trimming.
++#define TRIM_SETTLE_NS (2 * (int64_t)U_TIME_1S_IN_NS)
++#define MIN_BLOB_FRAMES 10
++
++static xrt_atomic_s32_t solve_counts[2];
++
++const char *
++wmr_ctrl_exposure_file_path(void)
++{
++	const char *path = debug_get_option_wmr_ctrl_exposure_file();
++	return path != NULL && path[0] != '\0' ? path : NULL;
++}
++
++float
++wmr_ctrl_exposure_light(float mean, float exposure_us, float gain)
++{
++	if (exposure_us <= 0.0f || gain <= 0.0f) {
++		return 0.0f;
++	}
++	// A black image still has to give a positive value, the filter works on the logarithm.
++	return 1e6f * MAX(mean, 1.0f) / (exposure_us * gain);
++}
++
++float
++wmr_ctrl_exposure_table_us(float light)
++{
++	/*
++	 * GUESSES, all three light values need the hardware test. The exposures: 6000 us worked at
++	 * night indoors and 2000 us in daylight in a game, 700 us only on a table at 25 cm.
++	 */
++	static const struct
++	{
++		float light;
++		float us;
++	} table[] = {{150.0f, 6000.0f}, {600.0f, 2000.0f}, {4000.0f, 700.0f}};
++	const int count = (int)ARRAY_SIZE(table);
++
++	if (!(light > table[0].light)) {
++		return table[0].us;
++	}
++	for (int i = 1; i < count; i++) {
++		if (light <= table[i].light) {
++			float t = logf(light / table[i - 1].light) / logf(table[i].light / table[i - 1].light);
++			return table[i - 1].us * powf(table[i].us / table[i - 1].us, t);
++		}
++	}
++	return table[count - 1].us;
++}
++
++bool
++wmr_ctrl_exposure_parse(const char *text, struct wmr_ctrl_exposure_control *out_control)
++{
++	char mode[8] = {0};
++	char value[16] = {0};
++	char rest[2] = {0};
++	if (sscanf(text, " %7s %15s %1s", mode, value, rest) != 2) {
++		return false;
++	}
++
++	char *end = NULL;
++	float v = strtof(value, &end);
++	if (end == value || *end != '\0' || !isfinite(v)) {
++		return false;
++	}
++
++	struct wmr_ctrl_exposure_control control = {.manual = false, .multiplier = 1.0f, .manual_us = 0};
++	if (strcmp(mode, "auto") == 0 && v >= 0.25f && v <= 4.0f) {
++		control.multiplier = v;
++	} else if (strcmp(mode, "manual") == 0 && v >= WMR_MIN_EXPOSURE && v <= WMR_MAX_EXPOSURE) {
++		control.manual = true;
++		control.manual_us = (uint16_t)v;
++	} else {
++		return false;
++	}
++
++	*out_control = control;
++	return true;
++}
++
++bool
++wmr_ctrl_exposure_read_file(const char *path, struct wmr_ctrl_exposure_control *out_control)
++{
++	FILE *f = fopen(path, "r");
++	if (f == NULL) {
++		return false;
++	}
++	char text[64] = {0};
++	size_t len = fread(text, 1, sizeof(text) - 1, f);
++	fclose(f);
++
++	// A full buffer means there was more than a control line.
++	return len < sizeof(text) - 1 && wmr_ctrl_exposure_parse(text, out_control);
++}
++
++bool
++wmr_ctrl_exposure_write_status(const char *path, const char *text)
++{
++	char status[1024];
++	char tmp[1024];
++	int a = snprintf(status, sizeof(status), "%s.status", path);
++	int b = snprintf(tmp, sizeof(tmp), "%s.status.tmp", path);
++	if (a < 0 || b < 0 || (size_t)b >= sizeof(tmp)) {
++		return false;
++	}
++
++	FILE *f = fopen(tmp, "w");
++	if (f == NULL) {
++		return false;
++	}
++	bool ok = fputs(text, f) >= 0;
++	ok = fclose(f) == 0 && ok;
++
++	return ok && rename(tmp, status) == 0;
++}
++
++void
++wmr_ctrl_exposure_init(struct wmr_ctrl_exposure *ce, uint16_t initial_us)
++{
++	*ce = (struct wmr_ctrl_exposure){
++	    .control = {.manual = false, .multiplier = 1.0f, .manual_us = 0},
++	    .current_us = initial_us,
++	    .trim = 1.0f,
++	    .last_change_ns = INT64_MIN / 2,
++	};
++}
++
++void
++wmr_ctrl_exposure_set_control(struct wmr_ctrl_exposure *ce, const struct wmr_ctrl_exposure_control *control)
++{
++	if (control->manual == ce->control.manual && control->multiplier == ce->control.multiplier &&
++	    control->manual_us == ce->control.manual_us) {
++		return;
++	}
++
++	ce->control = *control;
++	ce->override_pending = true;
++	ce->trim = 1.0f;
++}
++
++bool
++wmr_ctrl_exposure_step(struct wmr_ctrl_exposure *ce, const struct wmr_ctrl_exposure_input *in)
++{
++	if (in->light_valid && in->light > 0.0f) {
++		ce->light = ce->light > 0.0f ? sqrtf(ce->light * in->light) : in->light;
++	}
++
++	int64_t since_change_ns = in->now_ns - ce->last_change_ns;
++	if (since_change_ns < MIN_CHANGE_INTERVAL_NS) {
++		return false;
++	}
++
++	bool override = ce->override_pending;
++	float target = 0.0f;
++
++	if (ce->control.manual) {
++		target = ce->control.manual_us;
++	} else {
++		if (ce->light <= 0.0f || (!override && in->hands_good)) {
++			return false;
++		}
++
++		float base = wmr_ctrl_exposure_table_us(ce->light);
++
++		if (ce->trim < 1.0f && ce->light < ce->trim_light * TRIM_RELEASE) {
++			ce->trim = 1.0f;
++		} else if (!override && in->blobs_valid && in->blobs > WMR_CTRL_EXPOSURE_BLOBS_HIGH &&
++		           since_change_ns >= TRIM_SETTLE_NS && ce->current_us > AUTO_MIN_US * ce->control.multiplier) {
++			// Step down from what is running now, which the deadband may have left below the table.
++			float running = ce->current_us / (base * ce->control.multiplier);
++			ce->trim = MIN(ce->trim, running) * TRIM_STEP;
++			ce->trim_light = ce->light;
++		}
++
++		target = CLAMP(base * ce->trim, AUTO_MIN_US, AUTO_MAX_US) * ce->control.multiplier;
++		target = CLAMP(target, (float)WMR_MIN_EXPOSURE, (float)WMR_MAX_EXPOSURE);
++
++		if (!override && fabsf(logf(target / ce->current_us)) < logf(DEADBAND_RATIO)) {
++			return false;
++		}
++	}
++
++	ce->override_pending = false;
++
++	uint16_t target_us = (uint16_t)lroundf(target);
++	if (target_us == ce->current_us) {
++		return false;
++	}
++
++	ce->current_us = target_us;
++	ce->last_change_ns = in->now_ns;
++	return true;
++}
++
++int
++wmr_ctrl_exposure_feedback_init(struct wmr_ctrl_exposure_feedback *fb)
++{
++	return os_mutex_init(&fb->lock);
++}
++
++void
++wmr_ctrl_exposure_feedback_destroy(struct wmr_ctrl_exposure_feedback *fb)
++{
++	os_mutex_destroy(&fb->lock);
++}
++
++void
++wmr_ctrl_exposure_feedback_add_light(struct wmr_ctrl_exposure_feedback *fb, float light)
++{
++	os_mutex_lock(&fb->lock);
++	if (fb->light_count < WMR_CTRL_EXPOSURE_SAMPLES) {
++		fb->light[fb->light_count++] = light;
++	}
++	os_mutex_unlock(&fb->lock);
++}
++
++void
++wmr_ctrl_exposure_feedback_add_blobs(struct wmr_ctrl_exposure_feedback *fb, int camera, uint32_t num_blobs)
++{
++	if (camera < 0 || camera >= WMR_CTRL_EXPOSURE_CAMS) {
++		return;
++	}
++	os_mutex_lock(&fb->lock);
++	if (fb->blob_count[camera] < WMR_CTRL_EXPOSURE_SAMPLES) {
++		fb->blobs[camera][fb->blob_count[camera]++] = (uint16_t)MIN(num_blobs, UINT16_MAX);
++	}
++	os_mutex_unlock(&fb->lock);
++}
++
++static int
++compare_float(const void *a, const void *b)
++{
++	float x = *(const float *)a;
++	float y = *(const float *)b;
++	return (x > y) - (x < y);
++}
++
++static float
++median(float *values, uint32_t count)
++{
++	qsort(values, count, sizeof(float), compare_float);
++	return (values[(count - 1) / 2] + values[count / 2]) * 0.5f;
++}
++
++void
++wmr_ctrl_exposure_feedback_take(struct wmr_ctrl_exposure_feedback *fb, struct wmr_ctrl_exposure_input *in)
++{
++	float light[WMR_CTRL_EXPOSURE_SAMPLES];
++	float blobs[WMR_CTRL_EXPOSURE_CAMS][WMR_CTRL_EXPOSURE_SAMPLES];
++	uint32_t light_count = 0;
++	uint32_t blob_count[WMR_CTRL_EXPOSURE_CAMS] = {0};
++
++	os_mutex_lock(&fb->lock);
++	light_count = fb->light_count;
++	memcpy(light, fb->light, light_count * sizeof(float));
++	fb->light_count = 0;
++	for (int c = 0; c < WMR_CTRL_EXPOSURE_CAMS; c++) {
++		blob_count[c] = fb->blob_count[c];
++		for (uint32_t i = 0; i < blob_count[c]; i++) {
++			blobs[c][i] = fb->blobs[c][i];
++		}
++		fb->blob_count[c] = 0;
++	}
++	os_mutex_unlock(&fb->lock);
++
++	in->light_valid = light_count > 0;
++	in->light = light_count > 0 ? median(light, light_count) : 0.0f;
++
++	float per_camera[WMR_CTRL_EXPOSURE_CAMS];
++	uint32_t cameras = 0;
++	for (int c = 0; c < WMR_CTRL_EXPOSURE_CAMS; c++) {
++		if (blob_count[c] >= MIN_BLOB_FRAMES) {
++			per_camera[cameras++] = median(blobs[c], blob_count[c]);
++		}
++	}
++	in->blobs_valid = cameras > 0;
++	in->blobs = 0.0f;
++	if (cameras > 0) {
++		qsort(per_camera, cameras, sizeof(float), compare_float);
++		in->blobs = per_camera[cameras > 1 ? cameras - 2 : 0];
++	}
++}
++
++void
++wmr_ctrl_exposure_count_solve(int hand)
++{
++	xrt_atomic_s32_inc_return(&solve_counts[hand & 1]);
++}
++
++int32_t
++wmr_ctrl_exposure_solve_count(int hand)
++{
++	return xrt_atomic_s32_load(&solve_counts[hand & 1]);
++}
+diff --git a/src/xrt/drivers/wmr/wmr_ctrl_exposure.h b/src/xrt/drivers/wmr/wmr_ctrl_exposure.h
+new file mode 100644
+index 000000000..54c6e4d4f
+--- /dev/null
++++ b/src/xrt/drivers/wmr/wmr_ctrl_exposure.h
+@@ -0,0 +1,135 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Controller-tracking camera exposure from the room light, with a live control file.
++ * @ingroup drv_wmr
++ */
++
++#pragma once
++
++#include "os/os_threading.h"
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define WMR_CTRL_EXPOSURE_CAMS 4
++#define WMR_CTRL_EXPOSURE_SAMPLES 256
++
++//! Median blobs per camera above which the exposure is trimmed down.
++#define WMR_CTRL_EXPOSURE_BLOBS_HIGH 30.0f
++//! Accepted solves per second, per hand, from which that hand counts as solved well.
++#define WMR_CTRL_EXPOSURE_SOLVES_GOOD 15.0f
++
++//! What the wearer asked for in the control file.
++struct wmr_ctrl_exposure_control
++{
++	bool manual;
++	float multiplier;   //!< Auto mode, 0.25 to 4.
++	uint16_t manual_us; //!< Manual mode.
++};
++
++//! One decision step's measurements.
++struct wmr_ctrl_exposure_input
++{
++	int64_t now_ns;
++	bool light_valid;
++	float light; //!< See @ref wmr_ctrl_exposure_light.
++	bool blobs_valid;
++	float blobs; //!< Blobs per camera per frame.
++	bool hands_good;
++};
++
++//! Decision state. No locking, no USB, no clock.
++struct wmr_ctrl_exposure
++{
++	struct wmr_ctrl_exposure_control control;
++	bool override_pending; //!< The wearer changed the control, not applied yet.
++	uint16_t current_us;   //!< Last requested exposure.
++	float trim;            //!< Blob trim, 1 or less.
++	float trim_light;      //!< Light at the last trim.
++	float light;           //!< Filtered light, 0 until known.
++	int64_t last_change_ns;
++};
++
++//! Thread safe collector for the measurements between two decision steps.
++struct wmr_ctrl_exposure_feedback
++{
++	struct os_mutex lock;
++	float light[WMR_CTRL_EXPOSURE_SAMPLES];
++	uint32_t light_count;
++	uint16_t blobs[WMR_CTRL_EXPOSURE_CAMS][WMR_CTRL_EXPOSURE_SAMPLES];
++	uint32_t blob_count[WMR_CTRL_EXPOSURE_CAMS];
++};
++
++//! Value of WMR_CONTROLLER_CAM_EXPOSURE_FILE, NULL when the feature is off.
++const char *
++wmr_ctrl_exposure_file_path(void);
++
++//! Room light estimate from a head tracking image: its mean over exposure and gain.
++float
++wmr_ctrl_exposure_light(float mean, float exposure_us, float gain);
++
++//! Base controller exposure for a light estimate.
++float
++wmr_ctrl_exposure_table_us(float light);
++
++//! Parses "auto <multiplier>" or "manual <microseconds>", false if malformed or out of range.
++bool
++wmr_ctrl_exposure_parse(const char *text, struct wmr_ctrl_exposure_control *out_control);
++
++//! Reads and parses the control file, false if missing or malformed.
++bool
++wmr_ctrl_exposure_read_file(const char *path, struct wmr_ctrl_exposure_control *out_control);
++
++//! Atomically replaces "<path>.status".
++bool
++wmr_ctrl_exposure_write_status(const char *path, const char *text);
++
++//! Starts in "auto 1" at @p initial_us.
++void
++wmr_ctrl_exposure_init(struct wmr_ctrl_exposure *ce, uint16_t initial_us);
++
++//! Hands over the current control file content, only a change has an effect.
++void
++wmr_ctrl_exposure_set_control(struct wmr_ctrl_exposure *ce, const struct wmr_ctrl_exposure_control *control);
++
++//! Returns true if @ref wmr_ctrl_exposure::current_us changed and has to be sent to the cameras.
++bool
++wmr_ctrl_exposure_step(struct wmr_ctrl_exposure *ce, const struct wmr_ctrl_exposure_input *in);
++
++int
++wmr_ctrl_exposure_feedback_init(struct wmr_ctrl_exposure_feedback *fb);
++
++void
++wmr_ctrl_exposure_feedback_destroy(struct wmr_ctrl_exposure_feedback *fb);
++
++void
++wmr_ctrl_exposure_feedback_add_light(struct wmr_ctrl_exposure_feedback *fb, float light);
++
++void
++wmr_ctrl_exposure_feedback_add_blobs(struct wmr_ctrl_exposure_feedback *fb, int camera, uint32_t num_blobs);
++
++/*!
++ * Fills the light and blob fields of @p in from the samples since the last call and forgets them.
++ * Light is the median of all samples. Blobs is the second highest of the per camera medians, so
++ * that one camera looking at a window does not darken the other three.
++ */
++void
++wmr_ctrl_exposure_feedback_take(struct wmr_ctrl_exposure_feedback *fb, struct wmr_ctrl_exposure_input *in);
++
++//! Counts an accepted constellation solve, hand 0 is left and 1 is right. Process wide.
++void
++wmr_ctrl_exposure_count_solve(int hand);
++
++int32_t
++wmr_ctrl_exposure_solve_count(int hand);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/src/xrt/drivers/wmr/wmr_source.c b/src/xrt/drivers/wmr/wmr_source.c
+index 9f4fa3545..5ddf2110b 100644
+--- a/src/xrt/drivers/wmr/wmr_source.c
++++ b/src/xrt/drivers/wmr/wmr_source.c
+@@ -8,6 +8,7 @@
+  */
+ #include "wmr_source.h"
+ #include "wmr_camera.h"
++#include "wmr_ctrl_exposure.h"
+ #include "wmr_config.h"
+ #include "wmr_protocol.h"
+ 
+@@ -69,6 +70,15 @@ struct wmr_ctrl_ts_fix_sink
+ //! disturb the integrator, large enough to keep strict ordering (the sample period is ~4 ms).
+ #define IMU_MIN_STEP_NS (250 * 1000)
+ 
++//! Passes blobs on unchanged and reports their number to the controller exposure.
++struct wmr_ctrl_blob_count_sink
++{
++	struct t_blob_sink base;
++	struct wmr_source *ws;
++	struct t_blob_sink *downstream;
++	int camera;
++};
++
+ /*!
+  * Handles all the data sources from the WMR driver
+  *
+@@ -106,6 +116,9 @@ struct wmr_source
+ 	// This array lets receive_ctrl_cam apply the same correction before frames reach blobwatch.
+ 	struct wmr_ctrl_ts_fix_sink ctrl_ts_fix_sinks[WMR_MAX_CAMERAS];
+ 
++	//! Only used with WMR_CONTROLLER_CAM_EXPOSURE_FILE.
++	struct wmr_ctrl_blob_count_sink ctrl_blob_count_sinks[WMR_MAX_CAMERAS];
++
+ 	bool is_running;              //!< Whether the device is streaming
+ 	bool first_imu_received;      //!< Don't send frames until first IMU sample
+ 	timepoint_ns last_imu_ns;     //!< Last timepoint received.
+@@ -202,6 +215,19 @@ receive_ctrl_cam(struct xrt_frame_sink *sink, struct xrt_frame *xf)
+ 	xrt_sink_push_frame(self->downstream, xf);
+ }
+ 
++static void
++receive_ctrl_blobs(struct t_blob_sink *sink, struct t_blob_observation *tbo)
++{
++	struct wmr_ctrl_blob_count_sink *self = container_of(sink, struct wmr_ctrl_blob_count_sink, base);
++
++	if (self->ws->camera != NULL) {
++		wmr_camera_report_ctrl_blobs(self->ws->camera, self->camera, tbo->num_blobs);
++	}
++	if (self->downstream != NULL) {
++		t_blob_sink_push_blobs(self->downstream, tbo);
++	}
++}
++
+ static void
+ receive_imu_sample(struct xrt_imu_sink *sink, struct xrt_imu_sample *s)
+ {
+@@ -581,6 +607,16 @@ wmr_source_create(struct xrt_frame_context *xfctx,
+ 		u_sink_blob_visualizer_create(xfctx, blob_sink, &ws->ctrl_blob_debug_sinks[i], cfg.tcams[i]->roi.extent.w,
+ 		                              cfg.tcams[i]->roi.extent.h, &blob_sink);
+ 
++		if (wmr_ctrl_exposure_file_path() != NULL) {
++			ws->ctrl_blob_count_sinks[i] = (struct wmr_ctrl_blob_count_sink){
++			    .base.push_blobs = receive_ctrl_blobs,
++			    .ws = ws,
++			    .downstream = blob_sink,
++			    .camera = i,
++			};
++			blob_sink = &ws->ctrl_blob_count_sinks[i].base;
++		}
++
+ 		struct t_rift_blobwatch_params bw_params = {
+ 		    .pixel_threshold = RIFT_BLOBWATCH_PIXEL_THRESHOLD_CV1,
+ 		    .blob_required_threshold = RIFT_BLOBWATCH_BLOB_REQUIRED_THRESHOLD,
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index da98dee8f..37eb6f469 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -26,7 +26,7 @@ set(tests
+     tests_vec3_angle
+ 	)
+ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+-	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_output)
++	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_output)
+ endif()
+ if(XRT_HAVE_D3D11)
+ 	list(APPEND tests tests_aux_d3d_d3d11 tests_comp_client_d3d11)
+@@ -82,6 +82,7 @@ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+ 	target_include_directories(tests_wmr_bt PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_include_directories(tests_wmr_builder PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_sources(tests_wmr_builder PRIVATE tests_wmr_builder_shim.c)
++	target_link_libraries(tests_wmr_ctrl_exposure PRIVATE drv_wmr drv_includes xrt-interfaces aux_os)
+ 	target_sources(tests_wmr_output PRIVATE tests_wmr_output_shim.c)
+ 	target_link_libraries(tests_wmr_output PRIVATE drv_wmr drv_includes xrt-interfaces xrt-external-cjson)
+ 	target_include_directories(tests_wmr_output PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+diff --git a/tests/tests_wmr_ctrl_exposure.cpp b/tests/tests_wmr_ctrl_exposure.cpp
+new file mode 100644
+index 000000000..4af95c8eb
+--- /dev/null
++++ b/tests/tests_wmr_ctrl_exposure.cpp
+@@ -0,0 +1,281 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Tests of the WMR controller camera exposure decision.
++ */
++
++#include "wmr/wmr_ctrl_exposure.h"
++
++#include "catch_amalgamated.hpp"
++
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <unistd.h>
++
++
++namespace {
++
++constexpr int64_t SECOND = 1000000000;
++
++//! Light estimates on both sides of the table.
++constexpr float DARK = 40.0f;
++constexpr float DAY = 600.0f;
++constexpr float SUN = 4000.0f;
++
++//! Runs the decision once per second.
++struct Script
++{
++	wmr_ctrl_exposure ce;
++	int64_t now = 100 * SECOND;
++	int changes = 0;
++
++	Script()
++	{
++		wmr_ctrl_exposure_init(&ce, 6000);
++	}
++
++	void
++	run(int seconds, float light, float blobs = 15.0f, bool hands_good = false)
++	{
++		for (int i = 0; i < seconds; i++) {
++			wmr_ctrl_exposure_input in = {};
++			now += SECOND;
++			in.now_ns = now;
++			in.light_valid = light > 0;
++			in.light = light;
++			in.blobs_valid = blobs >= 0;
++			in.blobs = blobs;
++			in.hands_good = hands_good;
++			changes += wmr_ctrl_exposure_step(&ce, &in) ? 1 : 0;
++		}
++	}
++
++	void
++	control(const char *text)
++	{
++		wmr_ctrl_exposure_control c;
++		REQUIRE(wmr_ctrl_exposure_parse(text, &c));
++		wmr_ctrl_exposure_set_control(&ce, &c);
++	}
++};
++
++} // namespace
++
++
++TEST_CASE("table is interpolated and limited")
++{
++	CHECK(wmr_ctrl_exposure_table_us(0.0f) == 6000.0f);
++	CHECK(wmr_ctrl_exposure_table_us(DARK) == 6000.0f);
++	CHECK(wmr_ctrl_exposure_table_us(DAY) == Catch::Approx(2000.0f));
++	CHECK(wmr_ctrl_exposure_table_us(300.0f) == Catch::Approx(3464.1f)); // Halfway in both logarithms.
++	CHECK(wmr_ctrl_exposure_table_us(1e6f) == 700.0f);
++	CHECK(wmr_ctrl_exposure_light(60.0f, 6000.0f, 100.0f) == Catch::Approx(100.0f));
++}
++
++TEST_CASE("dark room stays at the long exposure")
++{
++	Script s;
++	s.run(60, DARK);
++	CHECK(s.ce.current_us == 6000);
++	CHECK(s.changes == 0);
++}
++
++TEST_CASE("daylight shortens the exposure once")
++{
++	Script s;
++	s.run(60, DAY);
++	CHECK(s.ce.current_us == 2000);
++	CHECK(s.changes == 1);
++}
++
++TEST_CASE("a curtain opening and closing")
++{
++	Script s;
++	s.run(10, DARK);
++	s.run(10, SUN);
++	CHECK(s.ce.current_us < 900);
++	s.run(20, DARK);
++	CHECK(s.ce.current_us > 4500);
++	CHECK(s.changes < 10);
++}
++
++TEST_CASE("changes are at least one second apart")
++{
++	Script s;
++	wmr_ctrl_exposure_input in = {};
++	in.light_valid = true;
++	in.light = SUN;
++	in.now_ns = s.now;
++	CHECK(wmr_ctrl_exposure_step(&s.ce, &in));
++	in.light = DARK;
++	in.now_ns += SECOND / 2;
++	CHECK_FALSE(wmr_ctrl_exposure_step(&s.ce, &in));
++	CHECK_FALSE(wmr_ctrl_exposure_step(&s.ce, &in));
++}
++
++TEST_CASE("no change while both hands are solved well")
++{
++	Script s;
++	s.run(30, DAY, 80.0f, true);
++	CHECK(s.ce.current_us == 6000);
++	CHECK(s.changes == 0);
++	s.run(1, DAY);
++	CHECK(s.ce.current_us == 2000);
++}
++
++TEST_CASE("controllers out of view never raise the exposure")
++{
++	Script s;
++	s.run(10, DAY);
++	s.run(60, DAY, 0.0f);
++	CHECK(s.ce.current_us == 2000);
++	CHECK(s.changes == 1);
++}
++
++TEST_CASE("too many blobs trim downwards, to a floor, without oscillation")
++{
++	Script s;
++	s.run(10, DAY);
++	s.run(60, DAY, 100.0f);
++	CHECK(s.ce.current_us == 700);
++	int changes = s.changes;
++
++	// Few blobs afterwards, and light noise, leave it there.
++	for (int i = 0; i < 30; i++) {
++		s.run(1, i % 2 == 0 ? DAY * 1.2f : DAY / 1.2f, 5.0f);
++	}
++	CHECK(s.ce.current_us == 700);
++	CHECK(s.changes == changes);
++
++	// Only much less light releases the trim.
++	s.run(20, DARK, 5.0f);
++	CHECK(s.ce.current_us > 5900);
++}
++
++TEST_CASE("blob counts around the limit do not oscillate")
++{
++	Script s;
++	s.run(10, DAY);
++	for (int i = 0; i < 60; i++) {
++		// Trimmed exposure brings the count under the limit, it does not come back up.
++		s.run(1, DAY, s.ce.current_us > 1500 ? 40.0f : 10.0f);
++	}
++	CHECK(s.ce.current_us == 1400);
++	CHECK(s.changes == 2);
++}
++
++TEST_CASE("noisy light stays inside the deadband")
++{
++	Script s;
++	s.run(10, DAY);
++	for (int i = 0; i < 60; i++) {
++		s.run(1, i % 2 == 0 ? DAY * 1.3f : DAY / 1.3f);
++	}
++	CHECK(s.changes == 1);
++}
++
++TEST_CASE("wearer override applies while tracking well")
++{
++	Script s;
++	s.run(10, DAY);
++	s.control("manual 3500");
++	s.run(1, DAY, 100.0f, true);
++	CHECK(s.ce.current_us == 3500);
++	s.run(30, SUN, 100.0f);
++	CHECK(s.ce.current_us == 3500);
++	s.run(10, DAY);
++
++	s.control("auto 2");
++	s.run(1, DAY, 15.0f, true);
++	CHECK(s.ce.current_us == Catch::Approx(4000).margin(20));
++
++	// The same content again is not a new request.
++	s.control("auto 2");
++	CHECK_FALSE(s.ce.override_pending);
++}
++
++TEST_CASE("manual works without a light estimate, auto waits for one")
++{
++	Script s;
++	s.run(5, 0.0f);
++	CHECK(s.ce.current_us == 6000);
++	s.control("manual 1000");
++	s.run(1, 0.0f);
++	CHECK(s.ce.current_us == 1000);
++	s.control("auto 0.5");
++	s.run(5, 0.0f);
++	CHECK(s.ce.current_us == 1000);
++	s.run(1, DAY);
++	CHECK(s.ce.current_us == 1000);
++	CHECK_FALSE(s.ce.override_pending);
++}
++
++TEST_CASE("control file parsing")
++{
++	wmr_ctrl_exposure_control c;
++	CHECK(wmr_ctrl_exposure_parse("auto 0.25\n", &c));
++	CHECK(wmr_ctrl_exposure_parse("auto 4", &c));
++	CHECK(wmr_ctrl_exposure_parse("  manual 60\n", &c));
++	CHECK(c.manual);
++	CHECK(c.manual_us == 60);
++	for (const char *bad : {"", "auto", "auto 5", "auto 0.1", "auto x", "auto 1 2", "manual 59", "manual 9001",
++	                        "manual 2000us", "manual nan", "off 1"}) {
++		INFO(bad);
++		CHECK_FALSE(wmr_ctrl_exposure_parse(bad, &c));
++	}
++}
++
++TEST_CASE("control and status files")
++{
++	const char *tmp = getenv("TMPDIR");
++	std::string templ = std::string(tmp != nullptr ? tmp : "/tmp") + "/wmr_ctrl_exposure_XXXXXX";
++	REQUIRE(mkdtemp(templ.data()) != nullptr);
++	std::string path = templ + "/control";
++
++	wmr_ctrl_exposure_control c;
++	CHECK_FALSE(wmr_ctrl_exposure_read_file(path.c_str(), &c));
++
++	FILE *f = fopen(path.c_str(), "w");
++	REQUIRE(f != nullptr);
++	fputs("manual 1234\n", f);
++	fclose(f);
++	CHECK(wmr_ctrl_exposure_read_file(path.c_str(), &c));
++	CHECK(c.manual_us == 1234);
++
++	CHECK(wmr_ctrl_exposure_write_status(path.c_str(), "requested_us 1234\n"));
++	CHECK(access((path + ".status").c_str(), R_OK) == 0);
++	CHECK(access((path + ".status.tmp").c_str(), R_OK) != 0);
++
++	remove((path + ".status").c_str());
++	remove(path.c_str());
++	rmdir(templ.c_str());
++}
++
++TEST_CASE("feedback takes medians and ignores one busy camera")
++{
++	static wmr_ctrl_exposure_feedback fb = {};
++	REQUIRE(wmr_ctrl_exposure_feedback_init(&fb) == 0);
++
++	for (int i = 0; i < 60; i++) {
++		wmr_ctrl_exposure_feedback_add_blobs(&fb, 0, 150);
++		wmr_ctrl_exposure_feedback_add_blobs(&fb, 1, 12);
++		wmr_ctrl_exposure_feedback_add_blobs(&fb, 2, i % 10 == 0 ? 90 : 8);
++		wmr_ctrl_exposure_feedback_add_blobs(&fb, 3, 0);
++		wmr_ctrl_exposure_feedback_add_light(&fb, i == 0 ? 9000.0f : 100.0f);
++	}
++
++	wmr_ctrl_exposure_input in = {};
++	wmr_ctrl_exposure_feedback_take(&fb, &in);
++	CHECK(in.light_valid);
++	CHECK(in.light == 100.0f);
++	CHECK(in.blobs_valid);
++	CHECK(in.blobs == 12.0f);
++
++	wmr_ctrl_exposure_feedback_take(&fb, &in);
++	CHECK_FALSE(in.light_valid);
++	CHECK_FALSE(in.blobs_valid);
++
++	wmr_ctrl_exposure_feedback_destroy(&fb);
++}

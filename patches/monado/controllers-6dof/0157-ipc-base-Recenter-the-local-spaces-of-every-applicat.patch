@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:21:03 -0300
+Subject: [PATCH 157/160] ipc, base: Recenter the local spaces of every
+ application
+
+With per_app_local_spaces each client gets its own LOCAL and LOCAL_FLOOR, but
+recentering moved only the shared pair. OpenXR applications using those spaces
+kept their old origin. Move all of them, under a lock that keeps clients from
+creating or dropping their pair meanwhile.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/base/b_space_overseer.c               | 28 +++++++++++++++++++
+ src/xrt/ipc/server/ipc_server.h               |  3 ++
+ src/xrt/ipc/server/ipc_server_handler.c       | 13 ++++++++-
+ .../ipc/server/ipc_server_per_client_thread.c |  4 +++
+ src/xrt/ipc/server/ipc_server_process.c       |  8 ++++++
+ tests/tests_recenter_height.cpp               | 26 +++++++++++++++--
+ 6 files changed, 79 insertions(+), 3 deletions(-)
+
+diff --git a/src/xrt/base/b_space_overseer.c b/src/xrt/base/b_space_overseer.c
+index b9ecccfaa..d8a3e5e67 100644
+--- a/src/xrt/base/b_space_overseer.c
++++ b/src/xrt/base/b_space_overseer.c
+@@ -1020,6 +1020,34 @@ recenter_local_spaces(struct xrt_space_overseer *xso)
+ 	// Update the offsets.
+ 	update_offset_write_locked(ulocal, &local_offset);
+ 	update_offset_write_locked(ulocal_floor, &local_floor_offset);
++
++	/*
++	 * With per_app_local_spaces an application never sees the two spaces above, it has its own pair.
++	 * The caller keeps applications from coming or going meanwhile.
++	 */
++	for (uint32_t i = 0; i < XRT_MAX_CLIENT_SPACES; i++) {
++		struct u_space *uapp_local = u_space(xso->localspace[i]);
++		struct u_space *uapp_local_floor = u_space(xso->localfloorspace[i]);
++
++		if (uapp_local != NULL && uapp_local != ulocal && uapp_local->next == uparent &&
++		    space_is_offset_compatible(uapp_local)) {
++			struct xrt_pose offset = local_offset;
++			if (!move_stage) {
++				offset.position.y = uapp_local->offset.pose.position.y;
++			}
++			update_offset_write_locked(uapp_local, &offset);
++		}
++
++		if (uapp_local_floor != NULL && uapp_local_floor != ulocal_floor && uapp_local_floor->next == uparent &&
++		    space_is_offset_compatible(uapp_local_floor)) {
++			struct xrt_pose offset = local_floor_offset;
++			if (!move_stage) {
++				offset.position.y = uapp_local_floor->offset.pose.position.y;
++			}
++			update_offset_write_locked(uapp_local_floor, &offset);
++		}
++	}
++
+ 	if (move_stage) {
+ 		update_offset_write_locked(ustage, &stage_offset);
+ 		U_LOG_I("Recentered: head at %.2f m over the floor (was %.2f m over the root)", head_height_m,
+diff --git a/src/xrt/ipc/server/ipc_server.h b/src/xrt/ipc/server/ipc_server.h
+index 399e88a7a..ea15a1caf 100644
+--- a/src/xrt/ipc/server/ipc_server.h
++++ b/src/xrt/ipc/server/ipc_server.h
+@@ -390,6 +390,9 @@ struct ipc_server
+ 	//! Space overseer.
+ 	struct xrt_space_overseer *xso;
+ 
++	//! Protects the per client local spaces of the overseer while recentering goes over all of them.
++	struct os_mutex local_spaces_lock;
++
+ 	//! System compositor.
+ 	struct xrt_system_compositor *xsysc;
+ 
+diff --git a/src/xrt/ipc/server/ipc_server_handler.c b/src/xrt/ipc/server/ipc_server_handler.c
+index 7f4eae105..82d76c012 100644
+--- a/src/xrt/ipc/server/ipc_server_handler.c
++++ b/src/xrt/ipc/server/ipc_server_handler.c
+@@ -153,8 +153,10 @@ create_localspace(volatile struct ipc_client_state *ics, uint32_t *out_local_id,
+ 	struct xrt_space **xslocal_ptr = (struct xrt_space **)&ics->xspcs[local_id];
+ 	struct xrt_space **xslocalfloor_ptr = (struct xrt_space **)&ics->xspcs[local_floor_id];
+ 
++	os_mutex_lock(&ics->server->local_spaces_lock);
+ 	xret = xrt_space_overseer_create_local_space(xso, &xso->localspace[ics->local_space_overseer_index],
+ 	                                             &xso->localfloorspace[ics->local_floor_space_overseer_index]);
++	os_mutex_unlock(&ics->server->local_spaces_lock);
+ 	if (xret != XRT_SUCCESS) {
+ 		return xret;
+ 	}
+@@ -840,6 +842,8 @@ ipc_handle_space_destroy(volatile struct ipc_client_state *ics, uint32_t space_i
+ 	xrt_result_t xret = ipc_server_objects_destroy_xspc(ics, space_id);
+ 	IPC_CHK_AND_RET(ics->server, xret, "ipc_server_objects_destroy_xspc");
+ 
++	os_mutex_lock(&ics->server->local_spaces_lock);
++
+ 	if (space_id == ics->local_space_index) {
+ 		struct xrt_space **xslocal_ptr =
+ 		    (struct xrt_space **)&ics->server->xso->localspace[ics->local_space_overseer_index];
+@@ -852,6 +856,8 @@ ipc_handle_space_destroy(volatile struct ipc_client_state *ics, uint32_t space_i
+ 		xrt_space_reference(xslocalfloor_ptr, NULL);
+ 	}
+ 
++	os_mutex_unlock(&ics->server->local_spaces_lock);
++
+ 	return XRT_SUCCESS;
+ }
+ 
+@@ -917,7 +923,12 @@ ipc_handle_space_recenter_local_spaces(volatile struct ipc_client_state *ics)
+ {
+ 	struct xrt_space_overseer *xso = ics->server->xso;
+ 
+-	return xrt_space_overseer_recenter_local_spaces(xso);
++	// Goes over the spaces of all clients, keep them alive.
++	os_mutex_lock(&ics->server->local_spaces_lock);
++	xrt_result_t xret = xrt_space_overseer_recenter_local_spaces(xso);
++	os_mutex_unlock(&ics->server->local_spaces_lock);
++
++	return xret;
+ }
+ 
+ xrt_result_t
+diff --git a/src/xrt/ipc/server/ipc_server_per_client_thread.c b/src/xrt/ipc/server/ipc_server_per_client_thread.c
+index fb58696b8..0513a3362 100644
+--- a/src/xrt/ipc/server/ipc_server_per_client_thread.c
++++ b/src/xrt/ipc/server/ipc_server_per_client_thread.c
+@@ -102,6 +102,8 @@ common_shutdown(volatile struct ipc_client_state *ics)
+ 		xrt_space_reference((struct xrt_space **)&ics->xspcs[i], NULL);
+ 	}
+ 
++	os_mutex_lock(&ics->server->local_spaces_lock);
++
+ 	if (ics->local_space_overseer_index < IPC_MAX_CLIENT_SPACES) {
+ 		xrt_space_reference((struct xrt_space **)&ics->server->xso->localspace[ics->local_space_overseer_index],
+ 		                    NULL);
+@@ -114,6 +116,8 @@ common_shutdown(volatile struct ipc_client_state *ics)
+ 		    NULL);
+ 	}
+ 
++	os_mutex_unlock(&ics->server->local_spaces_lock);
++
+ 	// Mark an still in use reference spaces as no longer used.
+ 	for (uint32_t i = 0; i < ARRAY_SIZE(ics->ref_space_used); i++) {
+ 		bool used = ics->ref_space_used[i];
+diff --git a/src/xrt/ipc/server/ipc_server_process.c b/src/xrt/ipc/server/ipc_server_process.c
+index 4f9a6e2a4..14dfa9abe 100644
+--- a/src/xrt/ipc/server/ipc_server_process.c
++++ b/src/xrt/ipc/server/ipc_server_process.c
+@@ -181,6 +181,7 @@ teardown_all(struct ipc_server *s)
+ 	u_process_destroy(s->process);
+ 
+ 	// Destroyed last.
++	os_mutex_destroy(&s->local_spaces_lock);
+ 	os_mutex_destroy(&s->global_state.lock);
+ }
+ 
+@@ -324,6 +325,13 @@ init_all(struct ipc_server *s,
+ 		return XRT_ERROR_SYNC_PRIMITIVE_CREATION_FAILED;
+ 	}
+ 
++	ret = os_mutex_init(&s->local_spaces_lock);
++	if (ret < 0) {
++		IPC_ERROR(s, "Local spaces lock mutex failed to init!");
++		os_mutex_destroy(&s->global_state.lock);
++		return XRT_ERROR_SYNC_PRIMITIVE_CREATION_FAILED;
++	}
++
+ 	s->process = u_process_create_if_not_running();
+ 	if (!s->process) {
+ 		IPC_ERROR(s, "monado-service is already running! Use XRT_LOG=trace for more information.");
+diff --git a/tests/tests_recenter_height.cpp b/tests/tests_recenter_height.cpp
+index 079e6d197..b6f64053f 100644
+--- a/tests/tests_recenter_height.cpp
++++ b/tests/tests_recenter_height.cpp
+@@ -49,7 +49,7 @@ struct Rig
+ 	xrt_device *head = nullptr;
+ 	xrt_space_overseer *xso = nullptr;
+ 
+-	explicit Rig(const char *height)
++	explicit Rig(const char *height, bool per_app = false)
+ 	{
+ 		if (height != nullptr) {
+ 			setenv("XRT_RECENTER_HEAD_HEIGHT", height, 1);
+@@ -68,7 +68,7 @@ struct Rig
+ 		xrt_pose local = XRT_POSE_IDENTITY;
+ 		local.position.y = 1.6f;
+ 		b_space_overseer *uso = b_space_overseer_create(&sink);
+-		b_space_overseer_legacy_setup(uso, &head, 1, head, &local, false, false);
++		b_space_overseer_legacy_setup(uso, &head, 1, head, &local, false, per_app);
+ 		xso = (xrt_space_overseer *)uso;
+ 	}
+ 
+@@ -133,3 +133,25 @@ TEST_CASE("Recenter puts the head at the given height over the center of the sta
+ 	CHECK(changed.size() == 6);
+ 	CHECK(changed[2] == XRT_SPACE_REFERENCE_TYPE_STAGE);
+ }
++
++TEST_CASE("Recenter reaches the local spaces of each application")
++{
++	const char *height = GENERATE((const char *)nullptr, "1.65");
++	Rig rig(height, true);
++	for (int i : {0, 3}) {
++		REQUIRE(xrt_space_overseer_create_local_space(rig.xso, &rig.xso->localspace[i],
++		                                              &rig.xso->localfloorspace[i]) == XRT_SUCCESS);
++	}
++	REQUIRE(rig.xso->localspace[0] != rig.xso->semantic.local);
++
++	head_pose.position = {-1.0f, 0.95f, 0.7f};
++	math_quat_from_angle_vector(-0.8f, &rig.up, &head_pose.orientation);
++	float floor_before = rig.in(rig.xso->localfloorspace[0]).position.y;
++	REQUIRE(xrt_space_overseer_recenter_local_spaces(rig.xso) == XRT_SUCCESS);
++
++	for (int i : {0, 3}) {
++		// Without a height only the sideways position and the heading change.
++		check_centered(rig.in(rig.xso->localspace[i]), height == nullptr ? 0.3f : 0.0f);
++		check_centered(rig.in(rig.xso->localfloorspace[i]), height == nullptr ? floor_before : 1.65f);
++	}
++}
+-- 
+2.47.3
+

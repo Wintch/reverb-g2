@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:11:20 -0300
+Subject: [PATCH] m/imu_3dof: Boost the gravity pull after a gap only on
+ samples that look still
+
+A hand pushing right after lost reports was dragged past the driver's
+gravity gate, 15 deg at 3 m/s^2.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/auxiliary/math/m_imu_3dof.c | 19 +++++++++++++----
+ src/xrt/auxiliary/math/m_imu_3dof.h |  3 ++-
+ tests/tests_imu_3dof.cpp            | 33 +++++++++++++++++++++++------
+ 3 files changed, 43 insertions(+), 12 deletions(-)
+
+diff --git a/src/xrt/auxiliary/math/m_imu_3dof.c b/src/xrt/auxiliary/math/m_imu_3dof.c
+index 2984005a3..c3a432e06 100644
+--- a/src/xrt/auxiliary/math/m_imu_3dof.c
++++ b/src/xrt/auxiliary/math/m_imu_3dof.c
+@@ -112,7 +112,11 @@ m_imu_3dof_add_vars(struct m_imu_3dof *f, void *root, const char *prefix)
+ }
+ 
+ static void
+-gravity_pull(struct m_imu_3dof *f, uint64_t timestamp_ns, const struct xrt_vec3 *accel, double dt)
++gravity_pull(struct m_imu_3dof *f,
++             uint64_t timestamp_ns,
++             const struct xrt_vec3 *accel,
++             double dt,
++             float gyro_length)
+ {
+ 	//! A gap this long hides part of a turn.
+ 	const double GAP_S = 0.05;
+@@ -120,12 +124,17 @@ gravity_pull(struct m_imu_3dof *f, uint64_t timestamp_ns, const struct xrt_vec3
+ 	const float BOOST = 8.0f;
+ 	//! Distance from 1 g where a sample stops counting.
+ 	const float MAX_OFF_M_S2 = 2.0f;
++	//! Only a sample that looks still is boosted: a push by the hand is not gravity.
++	const float STILL_GYRO_RAD_S = 0.5f;
++	//! Above the scale error of a resting WMR controller (0.2 to 0.4), below a 3 m/s^2 push (0.45).
++	const float STILL_OFF_M_S2 = 0.4f;
+ 
+ 	if (dt > GAP_S) {
+ 		f->grav.pull_boost_until_ns = timestamp_ns + BOOST_NS;
+ 	}
+ 
+-	float weight = 1.0f - fabsf(m_vec3_len(*accel) - (float)MATH_GRAVITY_M_S2) / MAX_OFF_M_S2;
++	float off = fabsf(m_vec3_len(*accel) - (float)MATH_GRAVITY_M_S2);
++	float weight = 1.0f - off / MAX_OFF_M_S2;
+ 	if (weight <= 0.0f) {
+ 		return;
+ 	}
+@@ -143,7 +152,9 @@ gravity_pull(struct m_imu_3dof *f, uint64_t timestamp_ns, const struct xrt_vec3
+ 	}
+ 	axis = m_vec3_mul_scalar(axis, 1.0f / axis_length);
+ 
+-	float gain = f->grav.pull_gain * (timestamp_ns < f->grav.pull_boost_until_ns ? BOOST : 1.0f);
++	bool still = gyro_length < STILL_GYRO_RAD_S && off < STILL_OFF_M_S2;
++	bool boost = still && timestamp_ns < f->grav.pull_boost_until_ns;
++	float gain = f->grav.pull_gain * (boost ? BOOST : 1.0f);
+ 	// One sample speaks for its own spacing, not for a gap before it.
+ 	float step = fminf(gain * weight * (float)fmin(dt, GAP_S), 1.0f);
+ 
+@@ -461,7 +472,7 @@ m_imu_3dof_update(struct m_imu_3dof *f,
+ 
+ 	// Gravity correction.
+ 	if (f->grav.pull_gain > 0.0f) {
+-		gravity_pull(f, timestamp_ns, accel, dt);
++		gravity_pull(f, timestamp_ns, accel, dt, gyro_biased_length);
+ 	} else {
+ 		gravity_correction(f, timestamp_ns, accel, &gyro_biased, dt, gyro_biased_length);
+ 	}
+diff --git a/src/xrt/auxiliary/math/m_imu_3dof.h b/src/xrt/auxiliary/math/m_imu_3dof.h
+index 414443e85..b9328b105 100644
+--- a/src/xrt/auxiliary/math/m_imu_3dof.h
++++ b/src/xrt/auxiliary/math/m_imu_3dof.h
+@@ -123,7 +123,8 @@ m_imu_3dof_add_vars(struct m_imu_3dof *f, void *root, const char *prefix);
+  *
+  * The orientation turns towards the measured vertical by @p gain times the error per second. A sample
+  * counts less the further its length is from 1 g, and not at all from 2 m/s^2 off. After a gap in the
+- * samples, when part of a turn was never seen, the pull is stronger for a second.
++ * samples, when part of a turn was never seen, the pull is stronger for a second on samples that look
++ * still.
+  *
+  * @param gain In 1/s, 0 turns it off. Kept by @ref m_imu_3dof_reset.
+  */
+diff --git a/tests/tests_imu_3dof.cpp b/tests/tests_imu_3dof.cpp
+index 5866977dd..beb84cfd9 100644
+--- a/tests/tests_imu_3dof.cpp
++++ b/tests/tests_imu_3dof.cpp
+@@ -24,6 +24,7 @@ struct Turning
+ 	m_imu_3dof fusion = {};
+ 	xrt_quat truth = XRT_QUAT_IDENTITY;
+ 	uint64_t now_ns = 1000 * 1000 * 1000;
++	bool resting = false;
+ 
+ 	explicit Turning(float gain)
+ 	{
+@@ -47,12 +48,16 @@ struct Turning
+ 		for (int i = 0; i < (int)(seconds / dt); i++) {
+ 			float s = now_ns / 1e9f;
+ 			xrt_vec3 gyro = {2.0f * sinf(1.7f * s), 1.5f * cosf(2.3f * s), 1.8f * sinf(1.1f * s + 1.0f)};
+-			float rate = m_vec3_len(gyro);
+-			xrt_vec3 axis = m_vec3_mul_scalar(gyro, 1.0f / rate);
+-			xrt_quat turn;
+-			math_quat_from_angle_vector(rate * dt, &axis, &turn);
+-			math_quat_rotate(&truth, &turn, &truth);
+-			math_quat_normalize(&truth);
++			if (resting) {
++				gyro = {};
++			} else {
++				float rate = m_vec3_len(gyro);
++				xrt_vec3 axis = m_vec3_mul_scalar(gyro, 1.0f / rate);
++				xrt_quat turn;
++				math_quat_from_angle_vector(rate * dt, &axis, &turn);
++				math_quat_rotate(&truth, &turn, &truth);
++				math_quat_normalize(&truth);
++			}
+ 			now_ns += STEP_NS;
+ 
+ 			xrt_vec3 world = {pushed.x, G + pushed.y, pushed.z}, accel;
+@@ -110,16 +115,30 @@ TEST_CASE("m_imu_3dof gravity pull")
+ 		CHECK(t.error() < 1);
+ 	}
+ 
+-	SECTION("lost reports are made up for within a second")
++	SECTION("lost reports are made up for within a second of coming to rest")
+ 	{
+ 		Turning t(1.0f);
+ 		t.run(1);
+ 		t.run(0.4f, false);
+ 		REQUIRE(t.error() > 10);
++		t.resting = true;
+ 		t.run(1);
+ 		CHECK(t.error() < 2);
+ 	}
+ 
++	SECTION("a push right after lost reports is not taken for gravity")
++	{
++		// Sideways, it lengthens the measured vector by less than the pull itself ignores.
++		for (float pushed : {3.0f, 4.0f}) {
++			Turning t(1.0f);
++			t.resting = true;
++			t.run(1);
++			t.run(0.06f, false);
++			t.run(0.3f, true, {pushed, 0, 0});
++			CHECK(t.error() < 10);
++		}
++	}
++
+ 	SECTION("a strong push does not count as gravity")
+ 	{
+ 		Turning t(1.0f);

@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:07:21 -0300
+Subject: [PATCH] d/wmr: Do not re-arm the tilt recovery for a disconnected
+ controller
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c |  5 +++-
+ tests/tests_wmr_start.cpp                 |  8 ++++++
+ tests/tests_wmr_start_shim.c              | 35 +++++++++++++++++++++++
+ tests/tests_wmr_start_shim.h              |  4 +++
+ 4 files changed, 51 insertions(+), 1 deletion(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 5362e24b4..33dc9d7a0 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -2861,7 +2861,10 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 			}
+ 
+ 			os_mutex_lock(&wcb->data_lock);
+-			wmr_tilt_recovery_accepted(&wcb->constellation.tilt_recovery, sample->timestamp_ns);
++			// A solve arriving after the loss must not undo the reset done for it.
++			if (!wcb->disconnected) {
++				wmr_tilt_recovery_accepted(&wcb->constellation.tilt_recovery, sample->timestamp_ns);
++			}
+ 			os_mutex_unlock(&wcb->data_lock);
+ 
+ 			// WMR_CONTROLLER_SOLVE_YAW_CORRECT: this sample just survived the gravity
+diff --git a/tests/tests_wmr_start.cpp b/tests/tests_wmr_start.cpp
+index d08ac7a5e..d090c1bd0 100644
+--- a/tests/tests_wmr_start.cpp
++++ b/tests/tests_wmr_start.cpp
+@@ -386,3 +386,11 @@ TEST_CASE("wmr_start: a controller that wakes up after the headset is destroyed"
+ 	CHECK(tests_wmr_start_used_after_free() == 0);
+ 	CHECK(ctrl.open_handles == 0);
+ }
++
++TEST_CASE("wmr_start: a late solve does not re-arm the tilt recovery of a lost controller")
++{
++	bool before = false, after = true;
++	tests_wmr_start_late_solve(&before, &after);
++	CHECK(before);
++	CHECK_FALSE(after);
++}
+diff --git a/tests/tests_wmr_start_shim.c b/tests/tests_wmr_start_shim.c
+index 333648dda..39d99ae58 100644
+--- a/tests/tests_wmr_start_shim.c
++++ b/tests/tests_wmr_start_shim.c
+@@ -112,3 +112,38 @@ tests_wmr_start_create_head_with(struct xrt_device *xdev, struct xrt_tracking_or
+ 	                                                 wmr_hmd_get_constellation_users(head), origin);
+ 	return head;
+ }
++
++static bool
++solve_arms_tilt_recovery(struct wmr_controller_base *wcb, int64_t ts_ns)
++{
++	// Agrees with an identity fusion, so it passes the gravity gate.
++	struct t_constellation_tracker_sample sample = {
++	    .timestamp_ns = ts_ns,
++	    .pose = {wmr_constellation_rx180_bridge, {0, 1.0f, -0.5f}},
++	};
++	constellation_sample_store(&wcb->constellation.device, &sample);
++	return wcb->constellation.tilt_recovery.last_good_ns != 0;
++}
++
++void
++tests_wmr_start_late_solve(bool *out_armed_before, bool *out_armed_after)
++{
++	struct wmr_controller_base *wcb = U_TYPED_CALLOC(struct wmr_controller_base);
++	os_mutex_init(&wcb->data_lock);
++	os_mutex_init(&wcb->constellation.output_lock);
++	wcb->fusion.rot.w = 1.0f;
++	// The gravity gate only looks once IMU data flows.
++	wcb->last_imu_timestamp_ns = U_TIME_1S_IN_NS;
++	m_relation_history_create(&wcb->constellation.relation_history);
++	m_relation_history_create(&wcb->constellation.output_history);
++
++	*out_armed_before = solve_arms_tilt_recovery(wcb, U_TIME_1S_IN_NS);
++	wmr_controller_base_set_connected(wcb, false);
++	*out_armed_after = solve_arms_tilt_recovery(wcb, U_TIME_1S_IN_NS + U_TIME_1MS_IN_NS);
++
++	m_relation_history_destroy(&wcb->constellation.relation_history);
++	m_relation_history_destroy(&wcb->constellation.output_history);
++	os_mutex_destroy(&wcb->constellation.output_lock);
++	os_mutex_destroy(&wcb->data_lock);
++	free(wcb);
++}
+diff --git a/tests/tests_wmr_start_shim.h b/tests/tests_wmr_start_shim.h
+index 615b63cd7..f6b620e3d 100644
+--- a/tests/tests_wmr_start_shim.h
++++ b/tests/tests_wmr_start_shim.h
+@@ -40,6 +40,10 @@ tests_wmr_start_free_tracker(void);
+ int
+ tests_wmr_start_used_after_free(void);
+ 
++//! A solve that agrees with the IMU, once connected and once after the loss.
++void
++tests_wmr_start_late_solve(bool *out_armed_before, bool *out_armed_after);
++
+ #ifdef __cplusplus
+ }
+ #endif

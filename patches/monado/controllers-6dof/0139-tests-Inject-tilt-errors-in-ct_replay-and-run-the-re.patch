@@ -1,0 +1,230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:30:49 -0300
+Subject: [PATCH] tests: Inject tilt errors in ct_replay and run the recovery
+ on them
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/ct_replay.cpp | 105 +++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 103 insertions(+), 2 deletions(-)
+
+diff --git a/tests/ct_replay.cpp b/tests/ct_replay.cpp
+index d4b7ffe06..2d444fd5b 100644
+--- a/tests/ct_replay.cpp
++++ b/tests/ct_replay.cpp
+@@ -21,10 +21,16 @@
+  *    sample: that leaks the live answer into the replay, and the gates are off where live found
+  *    nothing. `--orient none` runs without any of them. The yaw correction is never replayed.
+  *  - The blob tracker's label continuity is emulated by blob ID, per camera.
++ *  - `--tilt DEG` tilts the fusion stand-in of `--orient live` at every `--tilt-every` seconds, as a fusion
++ *    with a wrong tilt would be, and `--recovery on` runs the driver's WMR_CONSTELLATION_TILT_RECOVERY on it.
++ *    Where live found nothing there is then no fusion to gate with, so those solves are dropped.
++ *    The summary counts delivered poses, steps over 10 cm between poses at most 100 ms apart, and
++ *    delivered poses whose gravity is over 30 degrees from the live one (mirrored).
+  */
+ 
+ #include "constellation/t_constellation_tracker_internal.hpp"
+ #include "constellation/t_constellation_tracker_dataset.hpp"
++#include "wmr/wmr_tilt_recovery.h"
+ 
+ #include "math/m_api.h"
+ #include "math/m_relation_history.h"
+@@ -48,6 +54,7 @@ namespace {
+ constexpr float DRIVER_GRAVITY_GATE_DEG = 14.f;  // WMR_CONSTELLATION_GRAVITY_GATE_DEG
+ constexpr float TRACKER_GRAVITY_GATE_DEG = 30.f; // WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG
+ constexpr float YAW_PRIOR_DEG = 60.f;
++constexpr float RECOVERY_MAX_DEG = 50.f;          // WMR_CONSTELLATION_TILT_RECOVERY_MAX_DEG
+ constexpr uint32_t YAW_LOCK_AFTER = 13; // Accepted solves before the yaw prior engages.
+ constexpr float MAX_WORLD_RANGE_M = 1000.f;
+ constexpr int64_t ORIENT_WINDOW_NS = 100 * 1000 * 1000;
+@@ -59,6 +66,9 @@ struct Options
+ 	bool live_orient = true;
+ 	bool slow = true;
+ 	size_t limit = SIZE_MAX;
++	float tilt_deg = 0.f;
++	float tilt_every_s = 10.f;
++	bool recovery = false;
+ };
+ 
+ struct ReplayDevice
+@@ -78,8 +88,30 @@ struct ReplayDevice
+ 	int64_t now_ns;
+ 	bool delivered;
+ 
++	//! The injected error, fusion = error * live.
++	xrt_quat error;
++	wmr_tilt_recovery recovery_state;
++	mutable xrt_quat fused;
++
++	// Summary.
++	uint32_t corrections, jumps, mirrored;
++	int64_t last_ns;
++	xrt_vec3 last_pos;
++
++	//! The fusion stand-in at @p when_ns, the live orientation with the injected error.
+ 	const xrt_quat *
+ 	reference(int64_t when_ns) const
++	{
++		const xrt_quat *ref = live_reference(when_ns);
++		if (ref == nullptr) {
++			return nullptr;
++		}
++		math_quat_rotate(&error, ref, &fused);
++		return &fused;
++	}
++
++	const xrt_quat *
++	live_reference(int64_t when_ns) const
+ 	{
+ 		if (!options->live_orient) {
+ 			return nullptr;
+@@ -120,13 +152,27 @@ push_sample(t_constellation_tracker_device *tcd, t_constellation_tracker_sample
+ 		return;
+ 	}
+ 
+-	if (const xrt_quat *ref = d->reference(s->timestamp_ns)) {
++	const xrt_quat *ref = d->reference(s->timestamp_ns);
++	if (ref == nullptr && d->options->tilt_deg > 0.f) {
++		return;
++	}
++	if (ref != nullptr) {
+ 		xrt_vec3 a = down_in_body(s->pose.orientation);
+ 		xrt_vec3 b = down_in_body(*ref);
+ 		float dot = std::clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1.f, 1.f);
+ 		if (std::acos(dot) * 180.f / (float)M_PI > DRIVER_GRAVITY_GATE_DEG) {
++			uint32_t matched = s->metrics.matched_blob_count;
++			float rms = matched > 0 ? (float)std::sqrt(s->metrics.reprojection_error / matched) : INFINITY;
++			xrt_quat correction;
++			if (d->options->recovery &&
++			    wmr_tilt_recovery_rejected(&d->recovery_state, s->timestamp_ns, ref, &s->pose.orientation,
++			                               (uint32_t)s->camera_index, matched, rms, RECOVERY_MAX_DEG, &correction)) {
++				math_quat_rotate(&correction, &d->error, &d->error);
++				d->corrections++;
++			}
+ 			return;
+ 		}
++		wmr_tilt_recovery_accepted(&d->recovery_state, s->timestamp_ns);
+ 		if (d->accepted >= YAW_LOCK_AFTER) {
+ 			xrt_quat inv, delta, swing, twist;
+ 			math_quat_invert(ref, &inv);
+@@ -151,6 +197,22 @@ push_sample(t_constellation_tracker_device *tcd, t_constellation_tracker_sample
+ 	m_relation_history_push(d->history, &rel, s->timestamp_ns);
+ 	d->accepted++;
+ 	d->delivered = true;
++
++	if (s->timestamp_ns > d->last_ns) {
++		float dx = p.x - d->last_pos.x, dy = p.y - d->last_pos.y, dz = p.z - d->last_pos.z;
++		if (s->timestamp_ns - d->last_ns <= ORIENT_WINDOW_NS && dx * dx + dy * dy + dz * dz > 0.1f * 0.1f) {
++			d->jumps++;
++		}
++		d->last_ns = s->timestamp_ns;
++		d->last_pos = p;
++	}
++	if (const xrt_quat *live = d->live_reference(s->timestamp_ns)) {
++		xrt_vec3 a = down_in_body(s->pose.orientation);
++		xrt_vec3 b = down_in_body(*live);
++		if (a.x * b.x + a.y * b.y + a.z * b.z < std::cos(30.f * (float)M_PI / 180.f)) {
++			d->mirrored++;
++		}
++	}
+ }
+ 
+ void
+@@ -195,7 +257,11 @@ get_trusted_gravity(t_constellation_tracker_tracking_source *src, int64_t when_n
+ 		return false;
+ 	}
+ 	*out = down_in_body(*ref);
+-	*out_rad = TRACKER_GRAVITY_GATE_DEG * (float)M_PI / 180.f;
++	float gate_deg = TRACKER_GRAVITY_GATE_DEG;
++	if (d->options->recovery && wmr_tilt_recovery_wide_gate(&d->recovery_state, when_ns)) {
++		gate_deg = RECOVERY_MAX_DEG;
++	}
++	*out_rad = gate_deg * (float)M_PI / 180.f;
+ 	return true;
+ }
+ 
+@@ -298,6 +364,7 @@ usage()
+ 	fprintf(stderr,
+ 	        "usage: ct_replay <ct-rec.bin> <out.csv> [--prior replay|recorded|none] [--orient live|none]\n"
+ 	        "                 [--slow on|off] [--limit SAMPLES]\n"
++	        "                 [--tilt DEG] [--tilt-every SECONDS] [--recovery on|off]\n"
+ 	        "Tracker options are read from the environment (WMR_CONSTELLATION_SEED_PRIOR defaults to 1).\n");
+ 	return 2;
+ }
+@@ -323,6 +390,12 @@ main(int argc, char **argv)
+ 			opt.live_orient = v == "live";
+ 		} else if (k == "--slow" && (v == "on" || v == "off")) {
+ 			opt.slow = v == "on";
++		} else if (k == "--tilt") {
++			opt.tilt_deg = std::stof(v);
++		} else if (k == "--tilt-every") {
++			opt.tilt_every_s = std::stof(v);
++		} else if (k == "--recovery" && (v == "on" || v == "off")) {
++			opt.recovery = v == "on";
+ 		} else if (k == "--limit") {
+ 			opt.limit = std::stoull(v);
+ 		} else {
+@@ -367,6 +440,11 @@ main(int argc, char **argv)
+ 		d->source.get_trusted_gravity = get_trusted_gravity;
+ 		d->options = &opt;
+ 		d->accepted = 0;
++		d->error = XRT_QUAT_IDENTITY;
++		d->recovery_state = {};
++		d->corrections = d->jumps = d->mirrored = 0;
++		d->last_ns = 0;
++		d->last_pos = XRT_VEC3_ZERO;
+ 		m_relation_history_create(&d->history);
+ 
+ 		// The recorder stores the model already flipped to OpenCV space and addDevice flips it
+@@ -421,6 +499,9 @@ main(int argc, char **argv)
+ 	        "sample,t_ns,camera,device,blobs,found,path,delivered,x,y,z,matched,reproj_px,live_found,live_x,"
+ 	        "live_y,live_z,live_matched,live_reproj_px,dist_m,fast_us,slow_us\n");
+ 
++	int64_t tilt_period = 0;
++	std::vector<uint32_t> delivered_total(devices.size());
++
+ 	for (size_t n = 0; n < count; n++) {
+ 		auto live = std::make_unique<CameraSample>(data->samples[n]);
+ 		auto sample = std::make_unique<CameraSample>(*live);
+@@ -432,6 +513,19 @@ main(int argc, char **argv)
+ 		sample->device_states = {};
+ 		sample->device_count = 0;
+ 
++		if (opt.tilt_deg > 0.f) {
++			// A new error every period, on a horizontal world axis, alternating in direction.
++			const int64_t period_ns = (int64_t)(opt.tilt_every_s * 1e9);
++			const int64_t k = (sample->timestamp_ns - data->samples[0].timestamp_ns) / period_ns;
++			if (k != tilt_period && k > 0) {
++				tilt_period = k;
++				const float half = (k % 2 ? 0.5f : -0.5f) * opt.tilt_deg * (float)M_PI / 180.f;
++				for (auto &d : devices) {
++					d->error = {std::sin(half), 0.f, 0.f, std::cos(half)};
++				}
++			}
++		}
++
+ 		for (auto &d : devices) {
+ 			d->delivered = false;
+ 			d->recorded_prior.reset();
+@@ -458,6 +552,7 @@ main(int argc, char **argv)
+ 		int64_t t2 = os_monotonic_get_ns();
+ 
+ 		for (size_t id = 0; id < devices.size(); id++) {
++			delivered_total[id] += devices[id]->delivered;
+ 			Device &device = *tracker->devices[id];
+ 			Result r = score(sample->getDeviceState(id).value_or(nullptr), *sample, camera, device);
+ 			Result l = score(live->getDeviceState(id).value_or(nullptr), *live, camera, device);
+@@ -490,6 +585,12 @@ main(int argc, char **argv)
+ 
+ 	fprintf(stderr, "replayed %zu samples in %.1f s\n", count, (os_monotonic_get_ns() - start_ns) / 1e9);
+ 
++	for (size_t id = 0; id < devices.size(); id++) {
++		ReplayDevice &d = *devices[id];
++		fprintf(stderr, "summary device %zu: delivered %u, steps over 10 cm %u, mirrored %u, tilt corrections %u\n",
++		        id, delivered_total[id], d.jumps, d.mirrored, d.corrections);
++	}
++
+ 	for (auto &d : devices) {
+ 		m_relation_history_destroy(&d->history);
+ 	}

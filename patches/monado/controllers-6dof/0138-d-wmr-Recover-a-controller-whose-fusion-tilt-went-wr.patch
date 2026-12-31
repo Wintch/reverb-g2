@@ -1,0 +1,968 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:30:49 -0300
+Subject: [PATCH] d/wmr: Recover a controller whose fusion tilt went wrong
+
+After fast motion the fusion's tilt can be off by 15 to 30 degrees or more. The gravity gates then reject every correct solve, the fusion only corrects itself while almost still, and the hand stays frozen.
+
+After 500 ms without an accepted solve, correct the tilt when the rejected ones agree: the same direction of gravity in the fusion's world frame over 8 frames and 300 ms, seen by two cameras or while the hand turned. After 1 s the tracker's gravity gate is widened every other 500 ms so larger errors reach the check. Both gates keep their limits for delivered poses.
+
+WMR_CONSTELLATION_TILT_RECOVERY=0 disables it, WMR_CONSTELLATION_TILT_RECOVERY_MAX_DEG (50) bounds it. Also log once a second what the driver's gates rejected.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/CMakeLists.txt            |   2 +
+ src/xrt/drivers/wmr/wmr_controller_base.c | 143 ++++++++++++-
+ src/xrt/drivers/wmr/wmr_controller_base.h |  19 ++
+ src/xrt/drivers/wmr/wmr_controller_hp.c   |   1 +
+ src/xrt/drivers/wmr/wmr_controller_og.c   |   1 +
+ src/xrt/drivers/wmr/wmr_tilt_recovery.c   | 235 ++++++++++++++++++++++
+ src/xrt/drivers/wmr/wmr_tilt_recovery.h   | 132 ++++++++++++
+ tests/CMakeLists.txt                      |   9 +-
+ tests/tests_wmr_tilt_recovery.cpp         | 200 ++++++++++++++++++
+ 9 files changed, 734 insertions(+), 8 deletions(-)
+ create mode 100644 src/xrt/drivers/wmr/wmr_tilt_recovery.c
+ create mode 100644 src/xrt/drivers/wmr/wmr_tilt_recovery.h
+ create mode 100644 tests/tests_wmr_tilt_recovery.cpp
+
+diff --git a/src/xrt/drivers/CMakeLists.txt b/src/xrt/drivers/CMakeLists.txt
+index 99300d2c7..279a0942b 100644
+--- a/src/xrt/drivers/CMakeLists.txt
++++ b/src/xrt/drivers/CMakeLists.txt
+@@ -572,6 +572,8 @@ if(XRT_BUILD_DRIVER_WMR)
+ 		wmr/wmr_ctrl_exposure.h
+ 		wmr/wmr_source.c
+ 		wmr/wmr_source.h
++		wmr/wmr_tilt_recovery.c
++		wmr/wmr_tilt_recovery.h
+ 		)
+ 	target_link_libraries(
+ 		drv_wmr
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 07598e2cc..12ee7c0a4 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -121,6 +121,15 @@ DEBUG_GET_ONCE_FLOAT_OPTION(wmr_controller_solve_yaw_correct, "WMR_CONTROLLER_SO
+ //! is appended. Unset (the default) costs one null check per solve and opens nothing.
+ DEBUG_GET_ONCE_OPTION(wmr_controller_heading_csv, "WMR_CONTROLLER_HEADING_CSV", NULL)
+ 
++//! Correct the fusion's tilt when the gravity gate has rejected every solve for a while and the
++//! rejected solves agree with each other, see wmr_tilt_recovery.h.
++DEBUG_GET_ONCE_BOOL_OPTION(wmr_constellation_tilt_recovery, "WMR_CONSTELLATION_TILT_RECOVERY", true)
++//! Largest tilt error the recovery corrects. While a controller is lost the tracker's gravity gate is
++//! widened to this, half of the time.
++DEBUG_GET_ONCE_FLOAT_OPTION(wmr_constellation_tilt_recovery_max_deg,
++                            "WMR_CONSTELLATION_TILT_RECOVERY_MAX_DEG",
++                            50.0f)
++
+ //! Log EVERY constellation sample the tracker hands this device, at the very top of
+ //! constellation_sample_store, before any gate or guard drops it. WMR_CONTROLLER_HEADING_CSV
+ //! (0107) deliberately sits after the gravity gate, so it counts what SURVIVES; this counts what
+@@ -1047,6 +1056,14 @@ wmr_controller_base_set_output(struct xrt_device *xdev, enum xrt_output_name nam
+ 	return sent ? XRT_SUCCESS : XRT_ERROR_OUTPUT_REQUEST_FAILURE;
+ }
+ 
++void
++wmr_controller_base_push_fusion_history(struct wmr_controller_base *wcb, int64_t host_ns)
++{
++	// Same host clock to camera clock mapping as the IMU bridge.
++	const int64_t offset_ns = (int64_t)debug_get_num_option_wmr_controller_imu_time_offset_ms() * 1000000;
++	wmr_tilt_recovery_push_fusion(&wcb->constellation.tilt_recovery, host_ns - offset_ns, &wcb->fusion.rot);
++}
++
+ void
+ wmr_controller_base_push_bridge_imu(struct wmr_controller_base *wcb,
+                                     int64_t host_ns,
+@@ -1486,6 +1503,7 @@ wmr_controller_base_set_connected(struct wmr_controller_base *wcb, bool connecte
+ 		// The controller can be turned around while it is gone, so the heading is no longer
+ 		// known. Still locked, the yaw prior would reject every solve after the outage.
+ 		wcb->constellation.solve_yaw_locked = false;
++		wmr_tilt_recovery_reset(&wcb->constellation.tilt_recovery);
+ 	}
+ 	output_set_connected(wcb, connected);
+ 	os_mutex_unlock(&wcb->data_lock);
+@@ -2155,6 +2173,102 @@ output_history_push_locked(struct wmr_controller_base *wcb,
+ 	m_relation_history_push(wcb->constellation.output_history, &relation, ts_ns);
+ }
+ 
++enum gate_outcome
++{
++	GATE_RECEIVED,
++	GATE_GRAVITY,
++	GATE_GRAVITY_LATE,
++	GATE_YAW,
++	GATE_OTHER,
++};
++
++//! Count a solve and, once a second of solve time, say what happened to them.
++static void
++gate_stats_count(struct wmr_controller_base *wcb, enum gate_outcome outcome, int64_t ts_ns)
++{
++	struct wmr_controller_gate_stats print = {0};
++
++	os_mutex_lock(&wcb->data_lock);
++	struct wmr_controller_gate_stats *s = &wcb->constellation.gate_stats;
++	if (outcome == GATE_RECEIVED) {
++		if (s->since_ns == 0) {
++			s->since_ns = ts_ns;
++		} else if (ts_ns - s->since_ns >= (int64_t)U_TIME_1S_IN_NS) {
++			print = *s;
++			U_ZERO(s);
++			s->since_ns = ts_ns;
++		}
++		s->received++;
++	} else if (outcome == GATE_GRAVITY) {
++		s->gravity++;
++	} else if (outcome == GATE_GRAVITY_LATE) {
++		s->gravity_late++;
++	} else if (outcome == GATE_YAW) {
++		s->yaw++;
++	} else {
++		s->other++;
++	}
++	os_mutex_unlock(&wcb->data_lock);
++
++	// Only when something was rejected, a healthy session stays quiet.
++	if (print.gravity + print.yaw + print.other > 0) {
++		WMR_INFO(wcb,
++		         "solves [%s]: %u received, rejected: %u gravity (%u of them within the gate at frame time), "
++		         "%u yaw, %u other",
++		         wcb->base.str, print.received, print.gravity, print.gravity_late, print.yaw, print.other);
++	}
++}
++
++//! A solve failed the gravity gate: see if the fusion is the one that is wrong.
++static void
++recover_tilt(struct wmr_controller_base *wcb,
++             const struct t_constellation_tracker_sample *sample,
++             float gravity_gate_deg)
++{
++	struct xrt_quat solve_rot;
++	math_quat_rotate(&sample->pose.orientation, &wmr_constellation_rx180_bridge, &solve_rot);
++	uint32_t matched = sample->metrics.matched_blob_count;
++	float rms_px = matched > 0 ? (float)sqrt(sample->metrics.reprojection_error / matched) : INFINITY;
++
++	os_mutex_lock(&wcb->data_lock);
++	struct xrt_quat at_frame = wcb->fusion.rot;
++	wmr_tilt_recovery_fusion_at(&wcb->constellation.tilt_recovery, sample->timestamp_ns, &at_frame);
++
++	const struct xrt_vec3 down = {0.f, -1.f, 0.f};
++	struct xrt_quat fusion_inv, solve_inv;
++	math_quat_invert(&at_frame, &fusion_inv);
++	math_quat_invert(&solve_rot, &solve_inv);
++	struct xrt_vec3 a, b;
++	math_quat_rotate_vec3(&fusion_inv, &down, &a);
++	math_quat_rotate_vec3(&solve_inv, &down, &b);
++	bool late = acosf(fmaxf(-1.0f, fminf(1.0f, m_vec3_dot(a, b)))) * (180.0f / (float)M_PI) <= gravity_gate_deg;
++
++	struct xrt_quat correction;
++	bool correct = debug_get_bool_option_wmr_constellation_tilt_recovery() && !wcb->disconnected &&
++	               wmr_tilt_recovery_rejected(&wcb->constellation.tilt_recovery, sample->timestamp_ns, &at_frame,
++	                                          &solve_rot, (uint32_t)sample->camera_index, matched, rms_px,
++	                                          debug_get_float_option_wmr_constellation_tilt_recovery_max_deg(),
++	                                          &correction);
++	if (correct) {
++		struct xrt_quat corrected;
++		math_quat_rotate(&correction, &wcb->fusion.rot, &corrected);
++		math_quat_normalize(&corrected);
++		wcb->fusion.rot = corrected;
++		// A pending correction of the fusion's own was measured before this one.
++		wcb->fusion.grav.error_angle = 0.0f;
++	}
++	os_mutex_unlock(&wcb->data_lock);
++
++	if (late) {
++		gate_stats_count(wcb, GATE_GRAVITY_LATE, sample->timestamp_ns);
++	}
++	if (correct) {
++		float deg = 2.0f * acosf(fminf(1.0f, fabsf(correction.w))) * (180.0f / (float)M_PI);
++		WMR_INFO(wcb, "tilt recovery [%s]: the rejected solves agree, fusion tilt corrected by %.1f deg",
++		         wcb->base.str, (double)deg);
++	}
++}
++
+ //! @ref t_constellation_tracker_device::push_constellation_tracker_sample. Feeds @ref
+ //! wmr_controller_base.constellation.relation_history, which is what both the reported position and
+ //! the tracker's own prior are read from. The last_* fields below are kept for the debug GUI.
+@@ -2165,6 +2279,8 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	struct wmr_controller_base *wcb =
+ 	    container_of(device, struct wmr_controller_base, constellation.device);
+ 
++	gate_stats_count(wcb, GATE_RECEIVED, sample->timestamp_ns);
++
+ 	// WMR_CONSTELLATION_RAW_SAMPLES_LOG: the pre-gate census. Every drop path below is a place a
+ 	// real solve can vanish silently, and this project has already lost a whole session to one
+ 	// of them (see the T223 story in the guard comment just below). One line per sample, so the
+@@ -2227,6 +2343,7 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	if (max_range_m > 0.0f && (fabsf(sp->x) > max_range_m || fabsf(sp->y) > max_range_m ||
+ 	                           fabsf(sp->z) > max_range_m)) {
+ 		wcb->constellation.out_of_range_count++;
++		gate_stats_count(wcb, GATE_OTHER, sample->timestamp_ns);
+ 		if (wcb->constellation.out_of_range_count == 1 ||
+ 		    (wcb->constellation.out_of_range_count % 100) == 0) {
+ 			WMR_INFO(wcb,
+@@ -2249,6 +2366,7 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 	if (!math_vec3_validate(&sample->pose.position) ||
+ 	    !math_quat_validate_within_1_percent(&sample->pose.orientation)) {
+ 		WMR_DEBUG(wcb, "constellation sample is not finite -- dropping it");
++		gate_stats_count(wcb, GATE_OTHER, sample->timestamp_ns);
+ 		return;
+ 	}
+ 
+@@ -2330,18 +2448,24 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 			float mismatch_deg = (float)(acos(fmax(-1.f, fmin(1.f, dot))) * 180.0 / M_PI);
+ 			if (mismatch_deg > gravity_gate_deg) {
+ 				wcb->constellation.gravity_gate_drop_count++;
++				gate_stats_count(wcb, GATE_GRAVITY, sample->timestamp_ns);
+ 				if (wcb->constellation.gravity_gate_drop_count == 1 ||
+ 				    (wcb->constellation.gravity_gate_drop_count % 50) == 0) {
+ 					WMR_INFO(wcb,
+-					         "gravity gate: dropped wrong-lobe sample, %.1f deg > %.1f "
++					         "gravity gate [%s]: dropped wrong-lobe sample, %.1f deg > %.1f "
+ 					         "(pos was %.3f,%.3f,%.3f; %llu dropped so far)",
+-					         mismatch_deg, gravity_gate_deg, sample->pose.position.x,
++					         wcb->base.str, mismatch_deg, gravity_gate_deg, sample->pose.position.x,
+ 					         sample->pose.position.y, sample->pose.position.z,
+ 					         (unsigned long long)wcb->constellation.gravity_gate_drop_count);
+ 				}
++				recover_tilt(wcb, sample, gravity_gate_deg);
+ 				return;
+ 			}
+ 
++			os_mutex_lock(&wcb->data_lock);
++			wmr_tilt_recovery_accepted(&wcb->constellation.tilt_recovery, sample->timestamp_ns);
++			os_mutex_unlock(&wcb->data_lock);
++
+ 			// WMR_CONTROLLER_SOLVE_YAW_CORRECT: this sample just survived the gravity
+ 			// gate above -- vetted as the true lobe, not a flip ghost -- so, and ONLY
+ 			// so, it may steer the fusion's heading. See apply_solve_yaw_correction's
+@@ -2378,12 +2502,13 @@ constellation_sample_store(struct t_constellation_tracker_device *device, struct
+ 				float yaw_error_deg = fabsf(yaw_error_rad) * 180.0f / (float)M_PI;
+ 				if (yaw_error_deg > yaw_prior_deg) {
+ 					wcb->constellation.yaw_prior_reject_count++;
++					gate_stats_count(wcb, GATE_YAW, sample->timestamp_ns);
+ 					if (wcb->constellation.yaw_prior_reject_count == 1 ||
+ 					    (wcb->constellation.yaw_prior_reject_count % 100) == 0) {
+ 						WMR_INFO(wcb,
+-						         "yaw prior: rejected sample, %.1f deg > %.1f from locked "
++						         "yaw prior [%s]: rejected sample, %.1f deg > %.1f from locked "
+ 						         "heading (pos was %.3f,%.3f,%.3f; %llu rejected so far)",
+-						         (double)yaw_error_deg, (double)yaw_prior_deg,
++						         wcb->base.str, (double)yaw_error_deg, (double)yaw_prior_deg,
+ 						         sample->pose.position.x, sample->pose.position.y,
+ 						         sample->pose.position.z,
+ 						         (unsigned long long)wcb->constellation.yaw_prior_reject_count);
+@@ -2637,7 +2762,7 @@ constellation_tracking_source_get_trusted_gravity(struct t_constellation_tracker
+ 	struct wmr_controller_base *wcb =
+ 	    container_of(tracking_source, struct wmr_controller_base, constellation.tracking_source);
+ 
+-	(void)when_ns; // Fusion is read live, same as get_trusted_orientation above.
++	// Fusion is read live, same as get_trusted_orientation above.
+ 
+ 	float gate_deg = debug_get_float_option_wmr_constellation_tracker_gravity_gate_deg();
+ 	if (gate_deg <= 0.0f) {
+@@ -2647,8 +2772,16 @@ constellation_tracking_source_get_trusted_gravity(struct t_constellation_tracker
+ 	os_mutex_lock(&wcb->data_lock);
+ 	struct xrt_quat fusion_rot = wcb->fusion.rot;
+ 	int64_t imu_ts = wcb->last_imu_timestamp_ns;
++	bool wide = debug_get_bool_option_wmr_constellation_tilt_recovery() &&
++	            wmr_tilt_recovery_wide_gate(&wcb->constellation.tilt_recovery, when_ns);
+ 	os_mutex_unlock(&wcb->data_lock);
+ 
++	// The driver's gate still rejects what this lets through, only a consistent group of it
++	// corrects the fusion.
++	if (wide) {
++		gate_deg = fmaxf(gate_deg, debug_get_float_option_wmr_constellation_tilt_recovery_max_deg());
++	}
++
+ 	if (imu_ts == 0) {
+ 		return false;
+ 	}
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.h b/src/xrt/drivers/wmr/wmr_controller_base.h
+index 046fece8b..cb72c6815 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.h
++++ b/src/xrt/drivers/wmr/wmr_controller_base.h
+@@ -26,6 +26,7 @@
+ 
+ #include "wmr_controller_protocol.h"
+ #include "wmr_config.h"
++#include "wmr_tilt_recovery.h"
+ 
+ #include <stdio.h>
+ 
+@@ -201,6 +202,20 @@ struct wmr_controller_base
+ 		//! heartbeat under interleaved calls.
+ 		uint64_t yaw_lock_status_log_count;
+ 
++		//! WMR_CONSTELLATION_TILT_RECOVERY, guarded by @ref wmr_controller_base::data_lock.
++		struct wmr_tilt_recovery tilt_recovery;
++
++		//! What happened to the solves of the last second, logged once a second. Guarded by data_lock.
++		struct wmr_controller_gate_stats
++		{
++			int64_t since_ns;
++			uint32_t received;
++			uint32_t gravity;      //!< rejected by the gravity gate
++			uint32_t gravity_late; //!< of those, within the gate against the fusion at frame time
++			uint32_t yaw;          //!< rejected by the yaw prior
++			uint32_t other;        //!< out of range or not finite
++		} gate_stats;
++
+ 		/*!
+ 		 * Open only while WMR_CONTROLLER_HEADING_CSV is set (docs/125 step 3), one file per
+ 		 * hand so the two tracker threads never share a handle. Written once per constellation
+@@ -324,6 +339,10 @@ wmr_controller_base_init(struct wmr_controller_base *wcb,
+ void
+ wmr_controller_base_deinit(struct wmr_controller_base *wcb);
+ 
++//! Remember the fusion orientation for the tilt recovery. Caller holds data_lock.
++void
++wmr_controller_base_push_fusion_history(struct wmr_controller_base *wcb, int64_t host_ns);
++
+ /*!
+  * Feed one fused IMU sample to the WMR_CONTROLLER_IMU_BRIDGE_MS ring (no-op while that is off).
+  * Call right after m_imu_3dof_update with the host receive time, with @ref
+diff --git a/src/xrt/drivers/wmr/wmr_controller_hp.c b/src/xrt/drivers/wmr/wmr_controller_hp.c
+index 03685c907..cc4c941b1 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_hp.c
++++ b/src/xrt/drivers/wmr/wmr_controller_hp.c
+@@ -592,6 +592,7 @@ handle_input_packet(struct wmr_controller_base *wcb, uint64_t time_ns, uint8_t *
+ 
+ 		wcb->last_imu_timestamp_ns = time_ns;
+ 		wcb->last_angular_velocity = ctrl->last_inputs.imu.gyro;
++		wmr_controller_base_push_fusion_history(wcb, (int64_t)time_ns);
+ 		wmr_controller_base_push_bridge_imu(wcb, (int64_t)time_ns, &ctrl->last_inputs.imu.acc, &wcb->fusion.rot);
+ 	}
+ 
+diff --git a/src/xrt/drivers/wmr/wmr_controller_og.c b/src/xrt/drivers/wmr/wmr_controller_og.c
+index 48c0923b8..494a2d152 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_og.c
++++ b/src/xrt/drivers/wmr/wmr_controller_og.c
+@@ -361,6 +361,7 @@ handle_input_packet(struct wmr_controller_base *wcb, uint64_t time_ns, uint8_t *
+ 
+ 		wcb->last_imu_timestamp_ns = time_ns;
+ 		wcb->last_angular_velocity = ctrl->last_inputs.imu.gyro;
++		wmr_controller_base_push_fusion_history(wcb, (int64_t)time_ns);
+ 	}
+ 
+ 	return b;
+diff --git a/src/xrt/drivers/wmr/wmr_tilt_recovery.c b/src/xrt/drivers/wmr/wmr_tilt_recovery.c
+new file mode 100644
+index 000000000..4ec184700
+--- /dev/null
++++ b/src/xrt/drivers/wmr/wmr_tilt_recovery.c
+@@ -0,0 +1,235 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Recover a controller fusion whose tilt is wrong, see wmr_tilt_recovery.h.
++ */
++
++#include "wmr_tilt_recovery.h"
++
++#include "math/m_api.h"
++#include "math/m_vec3.h"
++
++#include "util/u_time.h"
++
++#include <math.h>
++
++
++static float
++angle_between_deg(const struct xrt_vec3 *a, const struct xrt_vec3 *b)
++{
++	float dot = a->x * b->x + a->y * b->y + a->z * b->z;
++	return acosf(fmaxf(-1.0f, fminf(1.0f, dot))) * 180.0f / (float)M_PI;
++}
++
++static float
++turn_between_deg(const struct xrt_quat *a, const struct xrt_quat *b)
++{
++	float dot = a->x * b->x + a->y * b->y + a->z * b->z + a->w * b->w;
++	return 2.0f * acosf(fminf(1.0f, fabsf(dot))) * 180.0f / (float)M_PI;
++}
++
++void
++wmr_tilt_recovery_reset(struct wmr_tilt_recovery *r)
++{
++	r->count = 0;
++	r->next = 0;
++	r->last_good_ns = 0;
++	r->last_correction_ns = 0;
++	r->history_count = 0;
++	r->history_next = 0;
++}
++
++void
++wmr_tilt_recovery_push_fusion(struct wmr_tilt_recovery *r, int64_t ts_ns, const struct xrt_quat *fusion_rot)
++{
++	uint32_t newest = (r->history_next + WMR_TILT_RECOVERY_HISTORY - 1) % WMR_TILT_RECOVERY_HISTORY;
++	if (r->history_count > 0 && ts_ns <= r->history[newest].ts_ns) {
++		return;
++	}
++	r->history[r->history_next].ts_ns = ts_ns;
++	r->history[r->history_next].rot = *fusion_rot;
++	r->history_next = (r->history_next + 1) % WMR_TILT_RECOVERY_HISTORY;
++	if (r->history_count < WMR_TILT_RECOVERY_HISTORY) {
++		r->history_count++;
++	}
++}
++
++bool
++wmr_tilt_recovery_fusion_at(const struct wmr_tilt_recovery *r, int64_t ts_ns, struct xrt_quat *out_rot)
++{
++	// The nearest entry, newest first. IMU samples are a few ms apart.
++	const int64_t slack_ns = 20 * (int64_t)U_TIME_1MS_IN_NS;
++	int64_t best_dt = INT64_MAX;
++
++	for (uint32_t i = 1; i <= r->history_count; i++) {
++		uint32_t k = (r->history_next + WMR_TILT_RECOVERY_HISTORY - i) % WMR_TILT_RECOVERY_HISTORY;
++		int64_t dt = r->history[k].ts_ns - ts_ns;
++		int64_t abs_dt = dt < 0 ? -dt : dt;
++		if (abs_dt < best_dt) {
++			best_dt = abs_dt;
++			*out_rot = r->history[k].rot;
++		}
++		if (dt < 0) {
++			break;
++		}
++	}
++
++	return best_dt <= slack_ns;
++}
++
++void
++wmr_tilt_recovery_accepted(struct wmr_tilt_recovery *r, int64_t ts_ns)
++{
++	// Cameras deliver out of order: an older solve does not move the clock back.
++	if (ts_ns > r->last_good_ns) {
++		r->last_good_ns = ts_ns;
++		r->count = 0;
++		r->next = 0;
++	}
++}
++
++bool
++wmr_tilt_recovery_wide_gate(const struct wmr_tilt_recovery *r, int64_t ts_ns)
++{
++	if (r->last_good_ns == 0) {
++		return false;
++	}
++	int64_t lost_ns = ts_ns - r->last_good_ns;
++	if (lost_ns < (int64_t)WMR_TILT_RECOVERY_WIDEN_AFTER_MS * U_TIME_1MS_IN_NS) {
++		return false;
++	}
++	return (lost_ns / ((int64_t)WMR_TILT_RECOVERY_WIDE_PHASE_MS * U_TIME_1MS_IN_NS)) % 2 == 0;
++}
++
++bool
++wmr_tilt_recovery_rejected(struct wmr_tilt_recovery *r,
++                           int64_t ts_ns,
++                           const struct xrt_quat *fusion_rot,
++                           const struct xrt_quat *solve_rot,
++                           uint32_t camera,
++                           uint32_t matched_blobs,
++                           float rms_px,
++                           float max_deg,
++                           struct xrt_quat *out_correction)
++{
++	if (r->last_good_ns == 0) {
++		r->last_good_ns = ts_ns;
++	}
++	if (matched_blobs < WMR_TILT_RECOVERY_MIN_BLOBS || !(rms_px <= WMR_TILT_RECOVERY_MAX_RMS_PX) ||
++	    ts_ns <= r->last_good_ns) {
++		return false;
++	}
++
++	const struct xrt_vec3 world_down = {0.0f, -1.0f, 0.0f};
++	struct xrt_quat solve_inv;
++	math_quat_invert(solve_rot, &solve_inv);
++
++	struct wmr_tilt_recovery_solve *s = &r->solves[r->next];
++	s->ts_ns = ts_ns;
++	s->camera = camera;
++	s->fusion = *fusion_rot;
++	math_quat_rotate_vec3(&solve_inv, &world_down, &s->down);
++	math_quat_rotate_vec3(fusion_rot, &s->down, &s->down);
++	r->next = (r->next + 1) % WMR_TILT_RECOVERY_CAPACITY;
++	if (r->count < WMR_TILT_RECOVERY_CAPACITY) {
++		r->count++;
++	}
++
++	if (ts_ns - r->last_good_ns < (int64_t)WMR_TILT_RECOVERY_LOST_MS * U_TIME_1MS_IN_NS) {
++		return false;
++	}
++	if (r->last_correction_ns != 0 &&
++	    ts_ns - r->last_correction_ns < (int64_t)WMR_TILT_RECOVERY_COOLDOWN_MS * U_TIME_1MS_IN_NS) {
++		return false;
++	}
++
++	const int64_t window_ns = (int64_t)WMR_TILT_RECOVERY_WINDOW_MS * U_TIME_1MS_IN_NS;
++
++	// The largest group: the members around whichever solve has the most.
++	uint32_t in_window = 0;
++	uint32_t best_count = 0;
++	uint32_t best = 0;
++	for (uint32_t i = 0; i < r->count; i++) {
++		if (ts_ns - r->solves[i].ts_ns > window_ns) {
++			continue;
++		}
++		in_window++;
++
++		uint32_t n = 0;
++		for (uint32_t k = 0; k < r->count; k++) {
++			if (ts_ns - r->solves[k].ts_ns <= window_ns &&
++			    angle_between_deg(&r->solves[i].down, &r->solves[k].down) <= WMR_TILT_RECOVERY_RADIUS_DEG) {
++				n++;
++			}
++		}
++		if (n > best_count) {
++			best_count = n;
++			best = i;
++		}
++	}
++
++	if (best_count == 0 || (float)best_count < WMR_TILT_RECOVERY_MIN_AGREE * (float)in_window) {
++		return false;
++	}
++
++	struct xrt_vec3 sum = {0.0f, 0.0f, 0.0f};
++	int64_t first_ns = INT64_MAX;
++	int64_t last_ns = INT64_MIN;
++	int64_t frames[WMR_TILT_RECOVERY_CAPACITY];
++	uint32_t frame_count = 0;
++	uint32_t first_member = 0;
++	float turn_deg = 0.0f;
++	bool two_cameras = false;
++
++	for (uint32_t k = 0, members = 0; k < r->count; k++) {
++		const struct wmr_tilt_recovery_solve *m = &r->solves[k];
++		if (ts_ns - m->ts_ns > window_ns ||
++		    angle_between_deg(&r->solves[best].down, &m->down) > WMR_TILT_RECOVERY_RADIUS_DEG) {
++			continue;
++		}
++		if (members++ == 0) {
++			first_member = k;
++		}
++		sum = m_vec3_add(sum, m->down);
++		first_ns = m->ts_ns < first_ns ? m->ts_ns : first_ns;
++		last_ns = m->ts_ns > last_ns ? m->ts_ns : last_ns;
++		two_cameras = two_cameras || m->camera != r->solves[first_member].camera;
++		turn_deg = fmaxf(turn_deg, turn_between_deg(&r->solves[first_member].fusion, &m->fusion));
++
++		uint32_t f = 0;
++		while (f < frame_count && frames[f] != m->ts_ns) {
++			f++;
++		}
++		if (f == frame_count) {
++			frames[frame_count++] = m->ts_ns;
++		}
++	}
++
++	if (frame_count < WMR_TILT_RECOVERY_MIN_FRAMES ||
++	    last_ns - first_ns < (int64_t)WMR_TILT_RECOVERY_MIN_SPAN_MS * U_TIME_1MS_IN_NS) {
++		return false;
++	}
++	if (!two_cameras && turn_deg < WMR_TILT_RECOVERY_MIN_TURN_DEG) {
++		return false;
++	}
++
++	math_vec3_normalize(&sum);
++	float tilt_deg = angle_between_deg(&sum, &world_down);
++	if (tilt_deg < WMR_TILT_RECOVERY_MIN_DEG || tilt_deg > max_deg) {
++		return false;
++	}
++
++	math_quat_from_vec_a_to_vec_b(&sum, &world_down, out_correction);
++
++	r->last_correction_ns = ts_ns;
++	r->count = 0;
++	r->next = 0;
++	// The fusion is about to be corrected, so is what it said before.
++	for (uint32_t i = 0; i < r->history_count; i++) {
++		struct xrt_quat rot;
++		math_quat_rotate(out_correction, &r->history[i].rot, &rot);
++		r->history[i].rot = rot;
++	}
++	return true;
++}
+diff --git a/src/xrt/drivers/wmr/wmr_tilt_recovery.h b/src/xrt/drivers/wmr/wmr_tilt_recovery.h
+new file mode 100644
+index 000000000..52c2e015c
+--- /dev/null
++++ b/src/xrt/drivers/wmr/wmr_tilt_recovery.h
+@@ -0,0 +1,132 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Recover a controller fusion whose tilt is wrong, from the solves its gravity gate rejects.
++ *
++ * The driver's gravity gate compares each constellation solve with the IMU fusion. When the fusion's
++ * tilt goes wrong (seen after fast motion: 15-28 degrees) it rejects every correct solve, and the
++ * fusion only corrects its own tilt while the controller is almost still, so the hand stays frozen.
++ *
++ * A wrong fusion tilt is a fixed rotation of its world frame: every correct solve then places gravity
++ * in the same wrong direction of that frame, however the hand turns. A wrong solve does not. This
++ * collects the rejected solves and, after a sustained loss, returns the correction only when enough of
++ * them agree.
++ *
++ * Not thread safe, the caller locks.
++ */
++
++#pragma once
++
++#include "xrt/xrt_defines.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++//! Fusion orientations remembered, to compare a solve with the fusion at the time of its frame.
++#define WMR_TILT_RECOVERY_HISTORY 512
++//! Smallest tilt error worth correcting.
++#define WMR_TILT_RECOVERY_MIN_DEG 10.0f
++//! Rejected solves remembered.
++#define WMR_TILT_RECOVERY_CAPACITY 48
++//! Only solves this close to the newest one are compared.
++#define WMR_TILT_RECOVERY_WINDOW_MS 1500
++//! No solve may have passed the gate for this long.
++#define WMR_TILT_RECOVERY_LOST_MS 500
++//! Camera frames (distinct timestamps) that must agree.
++#define WMR_TILT_RECOVERY_MIN_FRAMES 8
++//! They must cover at least this much time.
++#define WMR_TILT_RECOVERY_MIN_SPAN_MS 300
++//! Largest angle between an agreeing solve's gravity and the centre of the group.
++#define WMR_TILT_RECOVERY_RADIUS_DEG 6.0f
++//! Fraction of the solves in the window that must agree.
++#define WMR_TILT_RECOVERY_MIN_AGREE 0.7f
++//! The agreeing solves must come from two cameras, or the hand must have turned at least this much.
++#define WMR_TILT_RECOVERY_MIN_TURN_DEG 15.0f
++//! Time between two corrections.
++#define WMR_TILT_RECOVERY_COOLDOWN_MS 2000
++//! A solve counts only with this many matched LEDs and at most this RMS reprojection error.
++#define WMR_TILT_RECOVERY_MIN_BLOBS 5
++#define WMR_TILT_RECOVERY_MAX_RMS_PX 1.5f
++
++//! Loss after which the tracker's own gravity gate is widened to the largest correctable tilt.
++#define WMR_TILT_RECOVERY_WIDEN_AFTER_MS 1000
++//! Wide and normal gate take turns this long, so a hand that only left the view is found as before.
++#define WMR_TILT_RECOVERY_WIDE_PHASE_MS 500
++
++struct wmr_tilt_recovery_solve
++{
++	int64_t ts_ns;
++	//! Where the fusion's world frame puts gravity according to this solve, unit length.
++	struct xrt_vec3 down;
++	struct xrt_quat fusion;
++	uint32_t camera;
++};
++
++struct wmr_tilt_recovery
++{
++	struct wmr_tilt_recovery_solve solves[WMR_TILT_RECOVERY_CAPACITY];
++	uint32_t count;
++	uint32_t next;
++
++	//! Last solve that passed the gate, or the first rejected one. 0 before either.
++	int64_t last_good_ns;
++	int64_t last_correction_ns;
++
++	//! Fusion orientations by time, a ring.
++	struct
++	{
++		int64_t ts_ns;
++		struct xrt_quat rot;
++	} history[WMR_TILT_RECOVERY_HISTORY];
++	uint32_t history_count;
++	uint32_t history_next;
++};
++
++//! Remember what the fusion said at @p ts_ns (the clock of the camera frames). Time only goes forward.
++void
++wmr_tilt_recovery_push_fusion(struct wmr_tilt_recovery *r, int64_t ts_ns, const struct xrt_quat *fusion_rot);
++
++//! The fusion orientation at @p ts_ns, false if the history does not reach that far back or forward.
++bool
++wmr_tilt_recovery_fusion_at(const struct wmr_tilt_recovery *r, int64_t ts_ns, struct xrt_quat *out_rot);
++
++void
++wmr_tilt_recovery_reset(struct wmr_tilt_recovery *r);
++
++//! A solve passed the gate: the controller is not lost.
++void
++wmr_tilt_recovery_accepted(struct wmr_tilt_recovery *r, int64_t ts_ns);
++
++/*!
++ * Should the gate before the driver's let through larger tilt disagreements now? A tilt error beyond that
++ * gate would otherwise never show up here.
++ */
++bool
++wmr_tilt_recovery_wide_gate(const struct wmr_tilt_recovery *r, int64_t ts_ns);
++
++/*!
++ * A solve was rejected by the gravity gate.
++ *
++ * @param fusion_rot     The fusion orientation the solve was compared with.
++ * @param solve_rot      The solve's orientation, in the fusion's body axes (the LED model's Rx180
++ *                       bridge already applied, down = solve_rot^-1 * (0,-1,0)).
++ * @param max_deg        Largest tilt error that may be corrected.
++ * @param out_correction Set when returning true: the new fusion orientation is
++ *                       @p out_correction * fusion (left multiplied, world frame).
++ */
++bool
++wmr_tilt_recovery_rejected(struct wmr_tilt_recovery *r,
++                           int64_t ts_ns,
++                           const struct xrt_quat *fusion_rot,
++                           const struct xrt_quat *solve_rot,
++                           uint32_t camera,
++                           uint32_t matched_blobs,
++                           float rms_px,
++                           float max_deg,
++                           struct xrt_quat *out_correction);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index add82db65..45a021788 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -26,7 +26,7 @@ set(tests
+     tests_vec3_angle
+ 	)
+ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+-	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_output)
++	list(APPEND tests tests_wmr_bt tests_wmr_builder tests_wmr_ctrl_exposure tests_wmr_output tests_wmr_tilt_recovery)
+ endif()
+ if(XRT_HAVE_D3D11)
+ 	list(APPEND tests tests_aux_d3d_d3d11 tests_comp_client_d3d11)
+@@ -84,6 +84,7 @@ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+ 	target_sources(tests_wmr_builder PRIVATE tests_wmr_builder_shim.c)
+ 	target_link_libraries(tests_wmr_ctrl_exposure PRIVATE drv_wmr drv_includes xrt-interfaces aux_os)
+ 	target_sources(tests_wmr_output PRIVATE tests_wmr_output_shim.c)
++	target_link_libraries(tests_wmr_tilt_recovery PRIVATE drv_wmr drv_includes xrt-interfaces aux_math)
+ 	target_link_libraries(tests_wmr_output PRIVATE drv_wmr drv_includes xrt-interfaces xrt-external-cjson)
+ 	target_include_directories(tests_wmr_output PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_link_libraries(
+@@ -148,9 +149,11 @@ endif()
+ 
+ # Offline replay of constellation tracker recordings, a tool and not a test.
+ if(XRT_HAVE_OPENCV)
+-	add_executable(ct_replay ct_replay.cpp)
++	add_executable(ct_replay ct_replay.cpp ${PROJECT_SOURCE_DIR}/src/xrt/drivers/wmr/wmr_tilt_recovery.c)
+ 	target_link_libraries(
+ 		ct_replay PRIVATE constellation xrt-interfaces tracking-includes aux_os aux_util aux_math aux_tracking
+ 		)
+-	target_include_directories(ct_replay PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
++	target_include_directories(
++		ct_replay PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking ${PROJECT_SOURCE_DIR}/src/xrt/drivers
++		)
+ endif()
+diff --git a/tests/tests_wmr_tilt_recovery.cpp b/tests/tests_wmr_tilt_recovery.cpp
+new file mode 100644
+index 000000000..31627ab06
+--- /dev/null
++++ b/tests/tests_wmr_tilt_recovery.cpp
+@@ -0,0 +1,200 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Recovery of a controller fusion with a wrong tilt.
++ */
++
++#include "catch_amalgamated.hpp"
++
++#include "math/m_api.h"
++#include "util/u_time.h"
++#include "wmr/wmr_tilt_recovery.h"
++
++#include <cmath>
++
++namespace {
++
++constexpr int64_t MS = U_TIME_1MS_IN_NS;
++constexpr float MAX_DEG = 35.f;
++
++xrt_quat
++rot(float deg, float x, float y, float z)
++{
++	xrt_vec3 axis = {x, y, z};
++	math_vec3_normalize(&axis);
++	xrt_quat q;
++	math_quat_from_angle_vector(deg * (float)M_PI / 180.f, &axis, &q);
++	return q;
++}
++
++xrt_quat
++mul(const xrt_quat &a, const xrt_quat &b)
++{
++	xrt_quat q;
++	math_quat_rotate(&a, &b, &q);
++	return q;
++}
++
++//! Angle between where two orientations see gravity.
++float
++tilt_between_deg(const xrt_quat &a, const xrt_quat &b)
++{
++	xrt_vec3 down = {0, -1, 0}, va, vb;
++	xrt_quat ia, ib;
++	math_quat_invert(&a, &ia);
++	math_quat_invert(&b, &ib);
++	math_quat_rotate_vec3(&ia, &down, &va);
++	math_quat_rotate_vec3(&ib, &down, &vb);
++	float dot = va.x * vb.x + va.y * vb.y + va.z * vb.z;
++	return std::acos(std::fmin(1.f, std::fmax(-1.f, dot))) * 180.f / (float)M_PI;
++}
++
++//! A hand turning about changing axes.
++xrt_quat
++hand(int frame)
++{
++	float t = frame / 30.f;
++	return mul(rot(90.f * std::sin(2.f * t), 0, 1, 0), rot(60.f * std::sin(3.f * t), 1, 0, 0.5f));
++}
++
++struct Run
++{
++	wmr_tilt_recovery r = {};
++	xrt_quat error = rot(22.f, 1, 0, 0.3f); //!< fusion = error * truth
++	int corrections = 0;
++	int frame = 0;
++
++	bool
++	reject(const xrt_quat &fusion, const xrt_quat &solve, uint32_t camera = 0, uint32_t blobs = 7,
++	       float rms = 0.5f)
++	{
++		xrt_quat c;
++		int64_t ts = 1000 * MS + frame * 33 * MS;
++		if (!wmr_tilt_recovery_rejected(&r, ts, &fusion, &solve, camera, blobs, rms, MAX_DEG, &c)) {
++			return false;
++		}
++		error = mul(c, error);
++		corrections++;
++		return true;
++	}
++};
++
++} // namespace
++
++TEST_CASE("tilt recovery corrects a fusion that every solve disagrees with the same way")
++{
++	Run run;
++	for (; run.frame < 90 && run.corrections == 0; run.frame++) {
++		xrt_quat truth = hand(run.frame);
++		run.reject(mul(run.error, truth), truth);
++	}
++	REQUIRE(run.corrections == 1);
++	CHECK(run.frame * 33 >= WMR_TILT_RECOVERY_LOST_MS);
++	CHECK(run.frame * 33 < 1000);
++	xrt_quat truth = hand(5);
++	CHECK(tilt_between_deg(mul(run.error, truth), truth) < 1.f);
++}
++
++TEST_CASE("tilt recovery ignores mirrored solves")
++{
++	Run run;
++	run.error = XRT_QUAT_IDENTITY;
++	// The same wrong assignment on the controller, so the disagreement follows the hand.
++	const xrt_quat mirror = rot(30.f, 0.2f, 1, 0.4f);
++	for (; run.frame < 300; run.frame++) {
++		xrt_quat truth = hand(run.frame);
++		run.reject(truth, mul(truth, mirror), run.frame % 4);
++	}
++	CHECK(run.corrections == 0);
++}
++
++TEST_CASE("tilt recovery needs the agreeing solves to be most of them")
++{
++	Run run;
++	for (; run.frame < 300; run.frame++) {
++		xrt_quat truth = hand(run.frame);
++		xrt_quat solve = truth;
++		if (run.frame % 2 == 0) {
++			solve = mul(rot(20.f + run.frame % 50, 1, 0.1f * (run.frame % 7), (float)(run.frame % 3)), truth);
++		}
++		run.reject(mul(run.error, truth), solve);
++	}
++	CHECK(run.corrections == 0);
++}
++
++TEST_CASE("tilt recovery does not believe one camera watching a still hand")
++{
++	Run one, two;
++	const xrt_quat truth = XRT_QUAT_IDENTITY;
++	for (; one.frame < 150; one.frame++, two.frame++) {
++		one.reject(mul(one.error, truth), truth, 0);
++		two.reject(mul(two.error, truth), truth, two.frame % 2);
++	}
++	CHECK(one.corrections == 0);
++	CHECK(two.corrections == 1);
++}
++
++TEST_CASE("tilt recovery only acts after a sustained loss")
++{
++	Run run;
++	for (; run.frame < 300; run.frame++) {
++		xrt_quat truth = hand(run.frame);
++		if (run.frame % 10 == 0) {
++			wmr_tilt_recovery_accepted(&run.r, 1000 * MS + run.frame * 33 * MS);
++		} else {
++			run.reject(mul(run.error, truth), truth);
++		}
++	}
++	CHECK(run.corrections == 0);
++}
++
++TEST_CASE("tilt recovery is bounded")
++{
++	for (float deg : {5.f, 50.f, 180.f}) {
++		Run run;
++		run.error = rot(deg, 1, 0, 0);
++		for (; run.frame < 150; run.frame++) {
++			xrt_quat truth = hand(run.frame);
++			run.reject(mul(run.error, truth), truth, run.frame % 2);
++		}
++		CHECK(run.corrections == 0);
++	}
++}
++
++TEST_CASE("tilt recovery widens the earlier gate only after a loss, half of the time")
++{
++	wmr_tilt_recovery r = {};
++	CHECK_FALSE(wmr_tilt_recovery_wide_gate(&r, 5000 * MS));
++	wmr_tilt_recovery_accepted(&r, 1000 * MS);
++	CHECK_FALSE(wmr_tilt_recovery_wide_gate(&r, 1500 * MS));
++	CHECK(wmr_tilt_recovery_wide_gate(&r, 2100 * MS));
++	CHECK_FALSE(wmr_tilt_recovery_wide_gate(&r, 2600 * MS));
++	CHECK(wmr_tilt_recovery_wide_gate(&r, 3100 * MS));
++}
++
++TEST_CASE("tilt recovery ignores poor solves")
++{
++	Run run;
++	for (; run.frame < 150; run.frame++) {
++		xrt_quat truth = hand(run.frame);
++		run.reject(mul(run.error, truth), truth, 0, WMR_TILT_RECOVERY_MIN_BLOBS - 1, 0.5f);
++		run.reject(mul(run.error, truth), truth, 1, 8, WMR_TILT_RECOVERY_MAX_RMS_PX + 1.f);
++	}
++	CHECK(run.corrections == 0);
++}
++
++TEST_CASE("tilt recovery remembers the fusion by time, and corrects what it remembers")
++{
++	wmr_tilt_recovery r = {};
++	xrt_quat q;
++	CHECK_FALSE(wmr_tilt_recovery_fusion_at(&r, MS, &q));
++	for (int i = 0; i < 2000; i++) {
++		xrt_quat in = rot(i * 0.1f, 0, 1, 0);
++		wmr_tilt_recovery_push_fusion(&r, (i + 1) * 5 * MS, &in);
++	}
++	REQUIRE(wmr_tilt_recovery_fusion_at(&r, 1900 * 5 * MS + MS, &q));
++	CHECK(std::fabs(q.y - rot(189.9f, 0, 1, 0).y) < 1e-3f);
++	CHECK_FALSE(wmr_tilt_recovery_fusion_at(&r, 100 * MS, &q));
++	CHECK_FALSE(wmr_tilt_recovery_fusion_at(&r, 2100 * 5 * MS, &q));
++}

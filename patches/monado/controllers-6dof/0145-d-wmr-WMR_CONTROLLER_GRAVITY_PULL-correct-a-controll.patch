@@ -1,0 +1,330 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 17:48:44 -0300
+Subject: [PATCH] d/wmr: WMR_CONTROLLER_GRAVITY_PULL: correct a controller's
+ tilt while it moves
+
+The fusion only corrected its tilt after a still window, which a hand in play
+hardly ever gives, so the tilt drifted until the gravity gate rejected good
+solves. Pull it towards the accelerometer on every sample instead, harder for a
+second after lost reports. Off by default.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/auxiliary/math/m_imu_3dof.c       |  56 ++++++++-
+ src/xrt/auxiliary/math/m_imu_3dof.h       |  17 +++
+ src/xrt/drivers/wmr/wmr_controller_base.c |   7 ++
+ tests/CMakeLists.txt                      |   2 +
+ tests/tests_imu_3dof.cpp                  | 136 ++++++++++++++++++++++
+ 5 files changed, 217 insertions(+), 1 deletion(-)
+ create mode 100644 tests/tests_imu_3dof.cpp
+
+diff --git a/src/xrt/auxiliary/math/m_imu_3dof.c b/src/xrt/auxiliary/math/m_imu_3dof.c
+index 9d5571565..2984005a3 100644
+--- a/src/xrt/auxiliary/math/m_imu_3dof.c
++++ b/src/xrt/auxiliary/math/m_imu_3dof.c
+@@ -44,12 +44,21 @@ m_imu_3dof_reset(struct m_imu_3dof *f)
+ 	struct m_ff_vec3_f32 *aff = f->word_accel_ff;
+ 	struct m_ff_vec3_f32 *gff = f->gyro_ff;
+ 	int flags = f->flags;
++	float pull_gain = f->grav.pull_gain;
+ 
+ 	U_ZERO(f);
+ 	f->rot.w = 1.0f;
+ 	f->word_accel_ff = aff;
+ 	f->gyro_ff = gff;
+ 	f->flags = flags;
++	f->grav.pull_gain = pull_gain;
++}
++
++void
++m_imu_3dof_set_gravity_pull(struct m_imu_3dof *f, float gain)
++{
++	f->grav.pull_gain = gain;
++	f->grav.error_angle = 0.0f;
+ }
+ 
+ void
+@@ -102,6 +111,47 @@ m_imu_3dof_add_vars(struct m_imu_3dof *f, void *root, const char *prefix)
+ 	u_var_add_ro_u32(root, &f->gyro_bias.auto_fire_count, tmp);
+ }
+ 
++static void
++gravity_pull(struct m_imu_3dof *f, uint64_t timestamp_ns, const struct xrt_vec3 *accel, double dt)
++{
++	//! A gap this long hides part of a turn.
++	const double GAP_S = 0.05;
++	const uint64_t BOOST_NS = DUR_1S_IN_NS;
++	const float BOOST = 8.0f;
++	//! Distance from 1 g where a sample stops counting.
++	const float MAX_OFF_M_S2 = 2.0f;
++
++	if (dt > GAP_S) {
++		f->grav.pull_boost_until_ns = timestamp_ns + BOOST_NS;
++	}
++
++	float weight = 1.0f - fabsf(m_vec3_len(*accel) - (float)MATH_GRAVITY_M_S2) / MAX_OFF_M_S2;
++	if (weight <= 0.0f) {
++		return;
++	}
++
++	struct xrt_vec3 up = {0, 1.0f, 0};
++	struct xrt_vec3 measured_up = {0};
++	math_quat_rotate_vec3(&f->rot, accel, &measured_up);
++	math_vec3_normalize(&measured_up);
++
++	struct xrt_vec3 axis;
++	math_vec3_cross(&measured_up, &up, &axis);
++	float axis_length = m_vec3_len(axis);
++	if (axis_length < 0.0001f) {
++		return;
++	}
++	axis = m_vec3_mul_scalar(axis, 1.0f / axis_length);
++
++	float gain = f->grav.pull_gain * (timestamp_ns < f->grav.pull_boost_until_ns ? BOOST : 1.0f);
++	// One sample speaks for its own spacing, not for a gap before it.
++	float step = fminf(gain * weight * (float)fmin(dt, GAP_S), 1.0f);
++
++	struct xrt_quat correction;
++	math_quat_from_angle_vector(m_vec3_angle(measured_up, up) * step, &axis, &correction);
++	math_quat_rotate(&correction, &f->rot, &f->rot);
++}
++
+ static void
+ gravity_correction(struct m_imu_3dof *f,
+                    uint64_t timestamp_ns,
+@@ -410,7 +460,11 @@ m_imu_3dof_update(struct m_imu_3dof *f,
+ 	}
+ 
+ 	// Gravity correction.
+-	gravity_correction(f, timestamp_ns, accel, &gyro_biased, dt, gyro_biased_length);
++	if (f->grav.pull_gain > 0.0f) {
++		gravity_pull(f, timestamp_ns, accel, dt);
++	} else {
++		gravity_correction(f, timestamp_ns, accel, &gyro_biased, dt, gyro_biased_length);
++	}
+ 
+ 	// Gyro bias calculations. The automatic trigger runs first and simply asks the existing
+ 	// estimator to run, so both paths share one implementation.
+diff --git a/src/xrt/auxiliary/math/m_imu_3dof.h b/src/xrt/auxiliary/math/m_imu_3dof.h
+index 84486b8f3..414443e85 100644
+--- a/src/xrt/auxiliary/math/m_imu_3dof.h
++++ b/src/xrt/auxiliary/math/m_imu_3dof.h
+@@ -82,6 +82,10 @@ struct m_imu_3dof
+ 		float error_angle;
+ 		bool is_accel;
+ 		bool is_rotating;
++		//! See @ref m_imu_3dof_set_gravity_pull, 0 is off.
++		float pull_gain;
++		//! Samples were lost, pull harder until this time.
++		uint64_t pull_boost_until_ns;
+ 	} grav;
+ 
+ 	// gyro bias correction
+@@ -113,6 +117,19 @@ m_imu_3dof_close(struct m_imu_3dof *f);
+ void
+ m_imu_3dof_add_vars(struct m_imu_3dof *f, void *root, const char *prefix);
+ 
++/*!
++ * Correct the tilt on every sample instead of only after a still window, for devices that are almost
++ * never still, such as a hand held controller. Replaces the M_IMU_3DOF_USE_GRAVITY_DUR_* correction.
++ *
++ * The orientation turns towards the measured vertical by @p gain times the error per second. A sample
++ * counts less the further its length is from 1 g, and not at all from 2 m/s^2 off. After a gap in the
++ * samples, when part of a turn was never seen, the pull is stronger for a second.
++ *
++ * @param gain In 1/s, 0 turns it off. Kept by @ref m_imu_3dof_reset.
++ */
++void
++m_imu_3dof_set_gravity_pull(struct m_imu_3dof *f, float gain);
++
+ void
+ m_imu_3dof_update(struct m_imu_3dof *f,
+                   uint64_t timestamp_ns,
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index cda153501..d822f5bb2 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -125,6 +125,12 @@ DEBUG_GET_ONCE_FLOAT_OPTION(wmr_controller_solve_yaw_correct, "WMR_CONTROLLER_SO
+ //! is appended. Unset (the default) costs one null check per solve and opens nothing.
+ DEBUG_GET_ONCE_OPTION(wmr_controller_heading_csv, "WMR_CONTROLLER_HEADING_CSV", NULL)
+ 
++/*!
++ * How fast the fusion's tilt follows the accelerometer, in 1/s, see @ref m_imu_3dof_set_gravity_pull.
++ * 0 is the correction that waits for a still hand, which a hand in play hardly ever gives.
++ */
++DEBUG_GET_ONCE_FLOAT_OPTION(wmr_controller_gravity_pull, "WMR_CONTROLLER_GRAVITY_PULL", 0.0f)
++
+ //! Correct the fusion's tilt when the gravity gate has rejected every solve for a while and the
+ //! rejected solves agree with each other, see wmr_tilt_recovery.h.
+ DEBUG_GET_ONCE_BOOL_OPTION(wmr_constellation_tilt_recovery, "WMR_CONSTELLATION_TILT_RECOVERY", true)
+@@ -1703,6 +1709,7 @@ wmr_controller_base_init(struct wmr_controller_base *wcb,
+ 	// nothing to say about yaw, which is why yaw was the axis that visibly drifted.
+ 	m_imu_3dof_init(&wcb->fusion, M_IMU_3DOF_USE_GRAVITY_DUR_20MS | M_IMU_3DOF_USE_GYRO_BIAS_AUTO |
+ 	                                   M_IMU_3DOF_USE_START_TILT);
++	m_imu_3dof_set_gravity_pull(&wcb->fusion, debug_get_float_option_wmr_controller_gravity_pull());
+ 
+ 	if (os_mutex_init(&wcb->conn_lock) != 0 || os_mutex_init(&wcb->data_lock) != 0 ||
+ 	    os_mutex_init(&wcb->constellation.output_lock) != 0) {
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 45a021788..13ed46c53 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -20,6 +20,7 @@ set(tests
+     tests_quat_swing_twist
+     tests_rational
+     tests_relation_chain
++    tests_imu_3dof
+     tests_vector
+     tests_worker
+     tests_pose
+@@ -74,6 +75,7 @@ target_link_libraries(tests_relation_chain PRIVATE aux_math)
+ target_link_libraries(tests_pose PRIVATE aux_math)
+ target_link_libraries(tests_quat_change_of_basis PRIVATE aux_math)
+ target_link_libraries(tests_quat_swing_twist PRIVATE aux_math)
++target_link_libraries(tests_imu_3dof PRIVATE aux_math)
+ target_link_libraries(tests_vec3_angle PRIVATE aux_math)
+ 
+ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+diff --git a/tests/tests_imu_3dof.cpp b/tests/tests_imu_3dof.cpp
+new file mode 100644
+index 000000000..5866977dd
+--- /dev/null
++++ b/tests/tests_imu_3dof.cpp
+@@ -0,0 +1,136 @@
++// Copyright 2026, Wintch
++// SPDX-License-Identifier: BSL-1.0
++/*!
++ * @file
++ * @brief  Tilt of the 3DoF IMU fusion while the device keeps moving.
++ */
++
++#include "catch_amalgamated.hpp"
++
++#include "math/m_api.h"
++#include "math/m_imu_3dof.h"
++#include "math/m_vec3.h"
++
++#include <cmath>
++
++namespace {
++
++constexpr float G = (float)MATH_GRAVITY_M_S2;
++constexpr uint64_t STEP_NS = 5 * 1000 * 1000;
++
++//! A device that turns all the time, its true orientation and what its sensor reports.
++struct Turning
++{
++	m_imu_3dof fusion = {};
++	xrt_quat truth = XRT_QUAT_IDENTITY;
++	uint64_t now_ns = 1000 * 1000 * 1000;
++
++	explicit Turning(float gain)
++	{
++		m_imu_3dof_init(&fusion, M_IMU_3DOF_USE_GRAVITY_DUR_20MS | M_IMU_3DOF_USE_START_TILT);
++		m_imu_3dof_set_gravity_pull(&fusion, gain);
++		xrt_vec3 still = {}, accel = {0, G, 0};
++		m_imu_3dof_update(&fusion, now_ns, &accel, &still);
++	}
++
++	~Turning()
++	{
++		m_imu_3dof_close(&fusion);
++	}
++
++	//! @param seen     False loses the reports, the device turns anyway.
++	//! @param pushed   Acceleration of the hand in world space.
++	void
++	run(float seconds, bool seen = true, xrt_vec3 pushed = {})
++	{
++		const float dt = STEP_NS / 1e9f;
++		for (int i = 0; i < (int)(seconds / dt); i++) {
++			float s = now_ns / 1e9f;
++			xrt_vec3 gyro = {2.0f * sinf(1.7f * s), 1.5f * cosf(2.3f * s), 1.8f * sinf(1.1f * s + 1.0f)};
++			float rate = m_vec3_len(gyro);
++			xrt_vec3 axis = m_vec3_mul_scalar(gyro, 1.0f / rate);
++			xrt_quat turn;
++			math_quat_from_angle_vector(rate * dt, &axis, &turn);
++			math_quat_rotate(&truth, &turn, &truth);
++			math_quat_normalize(&truth);
++			now_ns += STEP_NS;
++
++			xrt_vec3 world = {pushed.x, G + pushed.y, pushed.z}, accel;
++			xrt_quat inverse;
++			math_quat_invert(&truth, &inverse);
++			math_quat_rotate_vec3(&inverse, &world, &accel);
++			if (seen) {
++				m_imu_3dof_update(&fusion, now_ns, &accel, &gyro);
++			}
++		}
++	}
++
++	void
++	tilt(float degrees)
++	{
++		xrt_vec3 axis = {1, 0, 0};
++		xrt_quat q;
++		math_quat_from_angle_vector(degrees * (float)M_PI / 180, &axis, &q);
++		math_quat_rotate(&q, &fusion.rot, &fusion.rot);
++	}
++
++	//! Degrees between the vertical of the fusion and the real one.
++	float
++	error() const
++	{
++		xrt_quat inverse;
++		xrt_vec3 up = {0, 1, 0}, body, seen;
++		math_quat_invert(&truth, &inverse);
++		math_quat_rotate_vec3(&inverse, &up, &body);
++		math_quat_rotate_vec3(&fusion.rot, &body, &seen);
++		return m_vec3_angle(up, seen) * 180 / (float)M_PI;
++	}
++};
++
++} // namespace
++
++TEST_CASE("m_imu_3dof gravity pull")
++{
++	SECTION("a wrong tilt is corrected while the device keeps turning")
++	{
++		Turning pulled(1.0f), waiting(0.0f);
++		for (Turning *t : {&pulled, &waiting}) {
++			t->tilt(40);
++			CHECK(t->error() == Catch::Approx(40).margin(1));
++			t->run(5);
++		}
++		CHECK(pulled.error() < 2);
++		CHECK(waiting.error() > 30);
++	}
++
++	SECTION("a tilt that is right stays right")
++	{
++		Turning t(1.0f);
++		t.run(20);
++		CHECK(t.error() < 1);
++	}
++
++	SECTION("lost reports are made up for within a second")
++	{
++		Turning t(1.0f);
++		t.run(1);
++		t.run(0.4f, false);
++		REQUIRE(t.error() > 10);
++		t.run(1);
++		CHECK(t.error() < 2);
++	}
++
++	SECTION("a strong push does not count as gravity")
++	{
++		Turning t(1.0f);
++		t.run(1, true, {8, 0, 0});
++		CHECK(t.error() < 1);
++	}
++
++	SECTION("the gain survives a reset")
++	{
++		Turning t(1.5f);
++		m_imu_3dof_reset(&t.fusion);
++		CHECK(t.fusion.grav.pull_gain == 1.5f);
++	}
++}

@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 04:34:18 -0300
+Subject: [PATCH] tests: Build the WMR tests on a tree with constellation
+ tracking
+
+The WMR driver headers include the constellation tracker header, and the
+builder asks the headset for its tracker. Neither test built here.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ tests/CMakeLists.txt           | 3 +++
+ tests/tests_wmr_builder_shim.c | 7 +++++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index d95433044..6790d6c68 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -78,6 +78,9 @@ target_link_libraries(tests_vec3_angle PRIVATE aux_math)
+ 
+ if(XRT_BUILD_DRIVER_WMR AND XRT_HAVE_LINUX)
+ 	target_link_libraries(tests_wmr_bt PRIVATE drv_wmr drv_includes xrt-interfaces aux_os)
++	# wmr_controller_base.h and wmr_hmd.h pull in the constellation tracker header.
++	target_include_directories(tests_wmr_bt PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
++	target_include_directories(tests_wmr_builder PRIVATE ${PROJECT_SOURCE_DIR}/src/xrt/tracking)
+ 	target_sources(tests_wmr_builder PRIVATE tests_wmr_builder_shim.c)
+ 	target_link_libraries(
+ 		tests_wmr_builder PRIVATE drv_includes xrt-interfaces xrt-external-cjson
+diff --git a/tests/tests_wmr_builder_shim.c b/tests/tests_wmr_builder_shim.c
+index 9c66dd2d0..576386c25 100644
+--- a/tests/tests_wmr_builder_shim.c
++++ b/tests/tests_wmr_builder_shim.c
+@@ -69,6 +69,13 @@ wmr_create_bt_controller(struct xrt_prober *xp,
+ 	return XRT_ERROR_DEVICE_CREATION_FAILED;
+ }
+ 
++// The builder asks for the tracker to register the controllers with, there is none here.
++struct t_constellation_tracker *
++wmr_hmd_get_constellation_tracker(struct xrt_device *xdev)
++{
++	return NULL;
++}
++
+ // Only referenced by t_builder_wmr_create, not used by the test.
+ xrt_result_t
+ t_builder_open_system_static_roles(struct xrt_builder *xb,

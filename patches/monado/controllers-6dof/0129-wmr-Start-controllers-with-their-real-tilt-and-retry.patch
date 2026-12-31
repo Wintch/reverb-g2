@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 15:45:51 -0300
+Subject: [PATCH] wmr: Start controllers with their real tilt, and retry their
+ first commands
+
+Gravity correction turns 3 deg/s while the device is still. A controller lying on its side at start was
+rejected by the constellation gravity gates until it caught up. Measured on the table with one left
+controller: 0 to 1 accepted solves per second before, 120 after.
+
+The first two firmware commands were sent once, the later ones already retried. This did not help a
+Bluetooth controller that ignores every command, that one still needs a reconnect.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/auxiliary/math/m_imu_3dof.c       | 15 +++++++++++++++
+ src/xrt/auxiliary/math/m_imu_3dof.h       |  6 ++++++
+ src/xrt/drivers/wmr/wmr_controller_base.c | 10 +++++++---
+ 3 files changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/src/xrt/auxiliary/math/m_imu_3dof.c b/src/xrt/auxiliary/math/m_imu_3dof.c
+index e11d42b12..9d5571565 100644
+--- a/src/xrt/auxiliary/math/m_imu_3dof.c
++++ b/src/xrt/auxiliary/math/m_imu_3dof.c
+@@ -342,6 +342,21 @@ m_imu_3dof_update(struct m_imu_3dof *f,
+ {
+ 	//! Skip the first sample.
+ 	if (f->state == M_IMU_3DOF_STATE_START) {
++		if (f->flags & M_IMU_3DOF_USE_START_TILT) {
++			// Wait for a sample that is mostly gravity, a moving hand gives a wrong tilt.
++			if (fabsf(m_vec3_len(*accel) - MATH_GRAVITY_M_S2) > 0.9f || m_vec3_len(*gyro) > 1.0f) {
++				return;
++			}
++			// Shortest turn from the current orientation, so the heading is kept.
++			struct xrt_vec3 up = {0, 1.0f, 0};
++			struct xrt_vec3 world_accel = {0};
++			struct xrt_quat tilt = XRT_QUAT_IDENTITY;
++			math_quat_rotate_vec3(&f->rot, accel, &world_accel);
++			math_vec3_normalize(&world_accel);
++			math_quat_from_vec_a_to_vec_b(&world_accel, &up, &tilt);
++			math_quat_rotate(&tilt, &f->rot, &f->rot);
++			math_quat_normalize(&f->rot);
++		}
+ 		f->state = M_IMU_3DOF_STATE_RUNNING;
+ 		f->last.timestamp_ns = timestamp_ns;
+ 		return;
+diff --git a/src/xrt/auxiliary/math/m_imu_3dof.h b/src/xrt/auxiliary/math/m_imu_3dof.h
+index 658577619..84486b8f3 100644
+--- a/src/xrt/auxiliary/math/m_imu_3dof.h
++++ b/src/xrt/auxiliary/math/m_imu_3dof.h
+@@ -36,6 +36,12 @@ extern "C" {
+  */
+ #define M_IMU_3DOF_USE_GYRO_BIAS_AUTO (1 << 2)
+ 
++/*!
++ * Start with the tilt the accelerometer shows instead of upright. Gravity correction only turns
++ * 3 deg/s while the device is still, so a device that starts on its side is wrong for up to a minute.
++ */
++#define M_IMU_3DOF_USE_START_TILT (1 << 3)
++
+ 
+ struct m_ff_vec3_f32;
+ 
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 06620d4da..1f2b4aad9 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -1678,7 +1678,8 @@ wmr_controller_base_init(struct wmr_controller_base *wcb,
+ 	// controllers lying untouched on a desk, 72 deg/min on the left and 20 deg/min on the right,
+ 	// reproduced in two independent windows. Gravity correction pulls pitch and roll back but has
+ 	// nothing to say about yaw, which is why yaw was the axis that visibly drifted.
+-	m_imu_3dof_init(&wcb->fusion, M_IMU_3DOF_USE_GRAVITY_DUR_20MS | M_IMU_3DOF_USE_GYRO_BIAS_AUTO);
++	m_imu_3dof_init(&wcb->fusion, M_IMU_3DOF_USE_GRAVITY_DUR_20MS | M_IMU_3DOF_USE_GYRO_BIAS_AUTO |
++	                                   M_IMU_3DOF_USE_START_TILT);
+ 
+ 	if (os_mutex_init(&wcb->conn_lock) != 0 || os_mutex_init(&wcb->data_lock) != 0 ||
+ 	    os_mutex_init(&wcb->constellation.output_lock) != 0) {
+@@ -1694,15 +1695,18 @@ wmr_controller_base_init(struct wmr_controller_base *wcb,
+ 	};
+ 	struct wmr_controller_fw_cmd_response fw_cmd_response;
+ 
++	/* An idle Bluetooth controller often misses the first command, one lost reply must not cost it the session. */
++	const int init_attempts = 8;
++
+ 	/* Zero command. Reinits controller internal state */
+ 	fw_cmd = WMR_CONTROLLER_FW_CMD_INIT(0x06, 0x0, 0, 0);
+-	if (wmr_controller_send_fw_cmd(wcb, &fw_cmd, 0x06, &fw_cmd_response) < 0) {
++	if (wmr_controller_send_fw_cmd_retry(wcb, &fw_cmd, 0x06, &fw_cmd_response, init_attempts) < 0) {
+ 		return false;
+ 	}
+ 
+ 	/* Quiesce/restart controller tasks */
+ 	fw_cmd = WMR_CONTROLLER_FW_CMD_INIT(0x06, 0x04, 0xc1, 0x02);
+-	if (wmr_controller_send_fw_cmd(wcb, &fw_cmd, 0x06, &fw_cmd_response) < 0) {
++	if (wmr_controller_send_fw_cmd_retry(wcb, &fw_cmd, 0x06, &fw_cmd_response, init_attempts) < 0) {
+ 		return false;
+ 	}
+ 

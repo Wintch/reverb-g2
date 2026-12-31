@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:09:01 -0300
+Subject: [PATCH] d/wmr: Count only newer camera frames towards the heading
+ lock
+
+Interleaved cameras counted a frame again, and agreeing solves far apart
+in time still added up.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_heading_recovery.c |  8 ++++++--
+ src/xrt/drivers/wmr/wmr_heading_recovery.h |  2 ++
+ tests/tests_wmr_heading_recovery.cpp       | 24 ++++++++++++++++++++++
+ 3 files changed, 32 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_heading_recovery.c b/src/xrt/drivers/wmr/wmr_heading_recovery.c
+index 2258f1fd6..7af8f0759 100644
+--- a/src/xrt/drivers/wmr/wmr_heading_recovery.c
++++ b/src/xrt/drivers/wmr/wmr_heading_recovery.c
+@@ -47,8 +47,12 @@ wmr_heading_recovery_may_lock(struct wmr_heading_recovery *r, int64_t ts_ns, flo
+ 		r->agreeing_frames = 0;
+ 		return false;
+ 	}
+-	// Several cameras see the same frame.
+-	if (ts_ns != r->last_agreeing_ns) {
++	// Frames from long ago say nothing about the heading now.
++	if (ts_ns - r->last_agreeing_ns > WMR_HEADING_LOCK_MAX_STEP_MS * MS) {
++		r->agreeing_frames = 0;
++	}
++	// Several cameras see the same frame and deliver out of order, only a newer one counts.
++	if (ts_ns > r->last_agreeing_ns) {
+ 		r->last_agreeing_ns = ts_ns;
+ 		r->agreeing_frames++;
+ 	}
+diff --git a/src/xrt/drivers/wmr/wmr_heading_recovery.h b/src/xrt/drivers/wmr/wmr_heading_recovery.h
+index c2e981077..f52d1dafe 100644
+--- a/src/xrt/drivers/wmr/wmr_heading_recovery.h
++++ b/src/xrt/drivers/wmr/wmr_heading_recovery.h
+@@ -27,6 +27,8 @@ extern "C" {
+ #define WMR_HEADING_LOCK_DEG 15.0f
+ //! Camera frames in a row that must agree before the heading is trusted.
+ #define WMR_HEADING_LOCK_FRAMES 8
++//! A longer pause between agreeing frames starts the count again.
++#define WMR_HEADING_LOCK_MAX_STEP_MS 1000
+ 
+ //! Rejected solves remembered.
+ #define WMR_HEADING_RECOVERY_CAPACITY 48
+diff --git a/tests/tests_wmr_heading_recovery.cpp b/tests/tests_wmr_heading_recovery.cpp
+index b30efb8d3..1e04e435c 100644
+--- a/tests/tests_wmr_heading_recovery.cpp
++++ b/tests/tests_wmr_heading_recovery.cpp
+@@ -78,6 +78,30 @@ TEST_CASE("wmr_heading_recovery trusts a heading only after several frames")
+ 		}
+ 	}
+ 
++	SECTION("nor when they arrive out of order")
++	{
++		// Camera A delivers two frames, then camera B delivers the same two.
++		int locked_after = 0;
++		for (int pair = 0; pair < WMR_HEADING_LOCK_FRAMES && locked_after == 0; pair++) {
++			int64_t first = ts + pair * 22 * MS;
++			for (int64_t frame : {first, first + 11 * MS, first, first + 11 * MS}) {
++				if (wmr_heading_recovery_may_lock(&r, frame, rad(1))) {
++					locked_after = static_cast<int>((frame - ts) / (11 * MS)) + 1;
++					break;
++				}
++			}
++		}
++		CHECK(locked_after == WMR_HEADING_LOCK_FRAMES);
++	}
++
++	SECTION("old agreeing solves do not add up")
++	{
++		for (int i = 0; i < 3 * WMR_HEADING_LOCK_FRAMES; i++) {
++			CHECK_FALSE(wmr_heading_recovery_may_lock(&r, ts += 60000 * MS, rad(1)));
++		}
++		CHECK(r.agreeing_frames == 1);
++	}
++
+ 	SECTION("frames in a row are")
+ 	{
+ 		int needed = 1;

@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:45:44 -0300
+Subject: [PATCH 158/160] d/wmr: Report the controller's linear velocity
+
+It was always zero and flagged valid, so games that ask for the speed of the
+hand (throws, punches) saw one that does not move. Report the one estimated from
+the solves, for 150 ms after the newest.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_controller_base.c | 13 +++++++++++--
+ tests/tests_wmr_output.cpp                | 14 ++++++++++++++
+ tests/tests_wmr_output_shim.c             |  1 +
+ tests/tests_wmr_output_shim.h             |  1 +
+ 4 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
+index 78c3c6a55..6d5607265 100644
+--- a/src/xrt/drivers/wmr/wmr_controller_base.c
++++ b/src/xrt/drivers/wmr/wmr_controller_base.c
+@@ -1464,6 +1464,13 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	const uint64_t call_count = ++wcb->constellation.tracked_pose_calls;
+ 	// Read here, a late start registers while poses are already queried.
+ 	const bool has_tracker = wcb->constellation.tracker != NULL;
++	// Games throw and punch with this. Not for the prediction below, the position already has it.
++	const int64_t WMR_MAX_VELOCITY_AGE_NS = 150 * (int64_t)U_TIME_1MS_IN_NS;
++	struct xrt_vec3 linear_velocity = {0};
++	if (wcb->constellation.output_velocity_valid &&
++	    at_timestamp_ns - wcb->constellation.output_last_ts_ns < WMR_MAX_VELOCITY_AGE_NS) {
++		linear_velocity = wcb->constellation.output_velocity;
++	}
+ 	os_mutex_unlock(&wcb->constellation.output_lock);
+ 	int64_t constellation_sample_age_ns = at_timestamp_ns - last_sample_ns;
+ 	if (constellation_sample_age_ns < 0) {
+@@ -1616,6 +1623,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 	// No prediction needed.
+ 	if (at_timestamp_ns < last_imu_timestamp_ns) {
+ 		*out_relation = relation;
++		out_relation->linear_velocity = linear_velocity;
+ 	} else {
+ 		int64_t prediction_ns = at_timestamp_ns - last_imu_timestamp_ns;
+ 
+@@ -1646,6 +1654,7 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 			}
+ 			double prediction_s = time_ns_to_s(prediction_ns);
+ 			m_predict_relation(&relation, prediction_s, out_relation);
++			out_relation->linear_velocity = linear_velocity;
+ 		}
+ 	}
+ 
+@@ -1665,12 +1674,12 @@ wmr_controller_base_get_tracked_pose(struct xrt_device *xdev,
+ 		bool pos_tracked = (out_relation->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0;
+ 		WMR_INFO(wcb,
+ 		        "get_tracked_pose [%s]: pos=(%.3f, %.3f, %.3f) position_tracked=%s at_ts=%lld "
+-		        "last_sample_ts=%lld delta_ms=%.1f sample_count=%llu",
++		        "last_sample_ts=%lld delta_ms=%.1f sample_count=%llu speed=%.2f",
+ 		        wcb->base.str, out_relation->pose.position.x, out_relation->pose.position.y,
+ 		        out_relation->pose.position.z, pos_tracked ? "yes" : "no (placeholder)",
+ 		        (long long)at_timestamp_ns, (long long)last_sample_ns,
+ 		        (double)(at_timestamp_ns - last_sample_ns) / 1e6,
+-		        (unsigned long long)sample_count);
++		        (unsigned long long)sample_count, m_vec3_len(out_relation->linear_velocity));
+ 	}
+ 
+ 	return XRT_SUCCESS;
+diff --git a/tests/tests_wmr_output.cpp b/tests/tests_wmr_output.cpp
+index 80c391fb0..72bf9f026 100644
+--- a/tests/tests_wmr_output.cpp
++++ b/tests/tests_wmr_output.cpp
+@@ -203,3 +203,17 @@ TEST_CASE("wmr controller prior does not count a held-off camera's motion twice"
+ 	CHECK(tests_wmr_output_prior(t, T0 + 230 * MS).x == Catch::Approx(0.230f).margin(0.003));
+ 	tests_wmr_output_destroy(t);
+ }
++
++TEST_CASE("wmr controller reports how fast the hand moves")
++{
++	struct tests_wmr_output *t = tests_wmr_output_create();
++	move(t, 500);
++
++	// Between solves, and just past the newest one.
++	CHECK(tests_wmr_output_get(t, T0 + 195 * MS).speed_x == Catch::Approx(1.0f).margin(0.05));
++	CHECK(tests_wmr_output_get(t, T0 + 240 * MS).speed_x == Catch::Approx(1.0f).margin(0.05));
++	// Lost: a hand held in place does not move.
++	CHECK(tests_wmr_output_get(t, T0 + 460 * MS).speed_x == 0.0f);
++	CHECK(tests_wmr_output_get(t, T0 + 900 * MS).speed_x == 0.0f);
++	tests_wmr_output_destroy(t);
++}
+diff --git a/tests/tests_wmr_output_shim.c b/tests/tests_wmr_output_shim.c
+index 3528250d9..482b6d74a 100644
+--- a/tests/tests_wmr_output_shim.c
++++ b/tests/tests_wmr_output_shim.c
+@@ -82,6 +82,7 @@ to_pose(const struct xrt_space_relation *r)
+ 	    .tracked = (r->relation_flags & XRT_SPACE_RELATION_POSITION_TRACKED_BIT) != 0,
+ 	    .orientation_valid = (r->relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) != 0,
+ 	    .x = r->pose.position.x,
++	    .speed_x = r->linear_velocity.x,
+ 	};
+ }
+ 
+diff --git a/tests/tests_wmr_output_shim.h b/tests/tests_wmr_output_shim.h
+index b2cc39a19..f8d379d48 100644
+--- a/tests/tests_wmr_output_shim.h
++++ b/tests/tests_wmr_output_shim.h
+@@ -22,6 +22,7 @@ struct tests_wmr_output_pose
+ 	bool tracked;
+ 	bool orientation_valid;
+ 	float x;
++	float speed_x;
+ };
+ 
+ struct tests_wmr_output *
+-- 
+2.47.3
+
