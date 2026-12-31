@@ -27,7 +27,7 @@ say so. All counts except the two default ones of SUPERHOT VR used a 4 ms pacer 
 | Propagation VR | good (textures 3 of 3, anti-aliasing 1, post-process 0) | 0.7 % (25 s of gameplay), 2.0 % (whole session with menus and loading) | a running Steam client, hand tilt |
 | The Lab | good | see below | xrizer patches 0020-0025, hand tilt |
 | Star Wars: Droid Repair Bay | good | 5.7 % (13,694 refreshes, loading included) | nothing extra |
-| Blast the Past | playable; **the player starts shifted, height and position** | 1.1 % (37,358 refreshes, loading included) | hand tilt 0 |
+| Blast the Past | playable; **standing, the player starts too high and shifted**: it is a seated game with its own recentre key | 1.1 % (37,358 refreshes, loading included) | hand tilt 0 |
 | I Expect You To Die | playable (earlier build) | not measured | hand tilt |
 | Aircar | reference title; the game draws no hands ([23](23-game-compatibility.md#current-stack)) | not measured | `WMR_STICK_DEADZONE=0.15` |
 
@@ -38,7 +38,7 @@ The Lab, by parts:
 | Main program | good | 4.0 % (28,216 refreshes) and 10.3 % (11,098), loading included |
 | Xortex, Slingshot, Longbow, Solar System, human body scan | played; the Xortex ship stays in the hand (xrizer 0024) | counted with the main program |
 | Robot Repair | 90 fps | 0.4 % (7,140 refreshes), Proton logging off |
-| Secret Shop | 90 fps, judged good (xrizer 0025; 1 fps before it) | 14.8 % (17,396 refreshes, about 2 of 3 minutes worn), single frames |
+| Secret Shop | 90 fps, judged good (xrizer 0025; 1 fps before it) | 14.8 % (17,396 refreshes, about 2 of 3 minutes worn), single frames; 1.3 % with a 6 ms margin and pipelining (963 refreshes, nobody wearing) |
 
 Per-title notes, hand tilt values and faults are in [23](23-game-compatibility.md). Hands in 6DoF need
 `CONTROLLERS_6DOF=1` and both controllers on a host Bluetooth adapter ([03](03-controllers.md)). Setup is in the
@@ -123,8 +123,8 @@ A Windows arm is possible on the same hardware, with its different driver and se
 
 - Hands reach about 65 cm; fast movement loses them, near hands can be rejected ([03](03-controllers.md#reach)).
 - Head tracking can diverge, more in dim rooms; the start position is the headset's position when tracking began
-  ([23](23-game-compatibility.md#start-height-and-position)). Blast the Past still starts shifted: recentring when the
-  headset is put on, and also before the game opens, did not fix it.
+  ([23](23-game-compatibility.md#start-height-and-position)). Blast the Past ignores our recentring: it expects a
+  seated player and recentres with the space bar (its start board says so; not tried yet).
 - The headset's USB2 branch (sound, panel control) drops on the test unit: 10 times in 13 minutes on 2026-12-30. The sensors
   recover after a drop (patch 0160); **the cameras do not, Monado must be restarted.**
 - 90 Hz is tested only on two RTX 3060 Ti cards. AMD and Intel are untested. A driver update removes the patches.

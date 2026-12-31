@@ -38,7 +38,7 @@ wearer's judgement. Hand tilt is the pitch added to both hands with
 | The Lab: Xortex | | Playable, confirmed worn | None since patch 0024 | xrizer 0024. Without it the ship goes back to its origin |
 | The Lab: Secret Shop | | 90 fps, judged good; 14.8 % repeated refreshes (17,396), single frames | None recorded | xrizer 0025. Without it the part ran at 1 fps |
 | Star Wars: Droid Repair Bay ([726910](https://steamdb.info/app/726910/)) | 5 | Playable; 85-93 fps at 100 % render scale (2176x2160 per eye) | None recorded | Uses OpenXR directly |
-| Blast the Past ([943170](https://steamdb.info/app/943170/)) | 5 | Playable: wrecking crane, buttons, wheels, levers | The player starts shifted, height and position; recentring does not fix it. Open | Hand tilt 0 |
+| Blast the Past ([943170](https://steamdb.info/app/943170/)) | 5 | Playable: wrecking crane, buttons, wheels, levers | Standing, the player starts too high and shifted | Hand tilt 0. The game is made to be played **seated** and has its own recentre: the space bar of the keyboard (read on its start board, not tried yet) |
 | I Expect You To Die ([587430](https://steamdb.info/app/587430/)) | 1 | Playable | None recorded | Hand tilt 50. Centres itself in its first step ("sit and look forward") |
 | Aircar ([1073390](https://steamdb.info/app/1073390/)) | not noted | Reference title; the game draws no hands. With the settings of [80](80-aircar-6dof-yaw-drift-plan.md): very little delay and redraw | None recorded | `WMR_STICK_DEADZONE=0.15`. See [Aircar findings](#aircar-findings-apply-to-every-title) |
 

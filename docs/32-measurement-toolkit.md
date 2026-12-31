@@ -208,7 +208,11 @@ still, about 17 s per setting (1,360 to 1,600 refreshes), 2026-12-30:
 | pipelined, margin 6 | 0.6 % |
 
 With the default, 37 to 39 % of the frames landed within 0.5 ms of the compositor's pick, so jitter decided which refresh got
-them. Margin 4 alone is preferred: pipelining adds latency for a gain this test cannot tell from noise.
+them. Margin 4 alone is preferred for that game: pipelining adds latency for a gain this test cannot tell from noise.
+
+A heavier game needs more. Secret Shop (The Lab), nobody wearing, about 1,000 refreshes per setting: 4.9 % with margin 6, 6.4 % with
+margin 4 and pipelining, 1.3 % with margin 6 and pipelining. The worn round with margin 4 gave 14.8 %. The latency of the last
+setting has not been judged by a wearer.
 
 ## SLAM pose CSVs — the offline set
 
