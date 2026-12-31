@@ -27,7 +27,7 @@ say so. All counts except the two default ones of SUPERHOT VR used a 4 ms pacer 
 | Propagation VR | good (textures 3 of 3, anti-aliasing 1, post-process 0) | 0.7 % (25 s of gameplay), 2.0 % (whole session with menus and loading) | a running Steam client, hand tilt |
 | The Lab | good | see below | xrizer patches 0020-0025, hand tilt |
 | Star Wars: Droid Repair Bay | good | 5.7 % (13,694 refreshes, loading included) | nothing extra |
-| Blast the Past | playable; **standing, the player starts too high and shifted**: it is a seated game with its own recentre key | 1.1 % (37,358 refreshes, loading included) | hand tilt 0 |
+| Blast the Past | playable; **the player starts with the wrong height and position**; it is a seated game with its own recentre key, not tried yet | 1.1 % (37,358 refreshes, loading included) | hand tilt 0 |
 | I Expect You To Die | playable (earlier build) | not measured | hand tilt |
 | Aircar | reference title; the game draws no hands ([23](23-game-compatibility.md#current-stack)) | not measured | `WMR_STICK_DEADZONE=0.15` |
 
