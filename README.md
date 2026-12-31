@@ -10,6 +10,9 @@ driver](https://github.com/mbucchia/Oasis-Driver-for-Windows-Mixed-Reality). Goo
 going cheap on the used market, with no vendor behind them — which is the whole reason this
 repo exists.
 
+**Release 1** (2026-12-30): what works, how it compares with Oasis on Linux, and what is next, in
+[`docs/155`](docs/155-release-1.md).
+
 Everything documented here was measured on a real rig. Where something does **not** work,
 the manual says why and what was tried, including the conclusions that turned out to be
 wrong. Several of them did.
@@ -85,7 +88,7 @@ and this project produced four confidently wrong conclusions that were all reach
 - **Monado pin:** the series stays on `735e29e4e`. Upstream moved, and bumping the pin needs a
   rebase of the whole series. Upstream MR status is in `docs/18`.
 - `applies-on-base.txt` shows that every series applies on its pinned base (Monado 76, Basalt
-  21, xrizer 23, hello_xr player 25). On 2026-12-27 the four were cloned from upstream
+  21, xrizer 25, hello_xr player 25). On 2026-12-27 the four were cloned from upstream
   into an empty directory (xrizer then had 17 patches), patched and built on Debian 13 with the commands of `bootstrap-lab.sh`, and the resulting Basalt tracked
   a recording with the configuration of `scripts/`. On 2026-12-30 `deps`, `sources` and `build`
   ran in a bare Debian 13 container with a new user. That test found that `sources` failed for anyone who had never configured git,

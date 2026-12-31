@@ -1,7 +1,8 @@
 # 23 — Game compatibility status
 
 SteamVR (OpenVR) games on this headset through Monado and [xrizer](https://github.com/Supreeeme/xrizer), without SteamVR.
-A title counts as working only after somebody played it with the headset on. Titles run with SteamVR and the Oasis
+A title counts as working only after somebody played it with the headset on. The summary of Release 1 is in
+[155](155-release-1.md). Titles run with SteamVR and the Oasis
 driver instead are in [140](140-games-and-approach-comparison.md); the ones not tried here are listed at the end.
 
 ## At a glance
@@ -18,12 +19,12 @@ position. 6DoF hands are playable to about 65 cm from the headset and need
 [`patches/monado/controllers-6dof/`](../patches/monado/README.md#controllers-6dof-controllers-in-6dof), built with
 `CONTROLLERS_6DOF=1`; see [03](03-controllers.md) and the [container steps](../container-test/README.md#hands-in-6dof).
 
-**Stack:** Monado 735e29e4e with 76 patches (plus the 81 of `controllers-6dof` for 6DoF hands), Basalt 805c978, xrizer with 23
+**Stack:** Monado 735e29e4e with 76 patches (plus the 81 of `controllers-6dof` for 6DoF hands), Basalt 805c978, xrizer with 25
 patches, Proton Experimental 11.0, NVIDIA 595.112.13 with patch 0004, X11, RTX 3060 Ti at 200 W.
 
 ## Current stack
 
-All in containers, except that Propagation VR needs a running Steam client. A title is **stable** after 30 minutes played
+Release 1 table and comparison: [155](155-release-1.md). All in containers, except that Propagation VR needs a running Steam client. A title is **stable** after 30 minutes played
 in a row; none has reached that yet. The minutes are approximate totals of 2026-12-30, not one run. "Playable" is the
 wearer's judgement. Hand tilt is the pitch added to both hands with
 [`XRIZER_HAND_TILT_FILE`](../patches/xrizer/README.md#hand-pitch); it only reaches games that use OpenVR.
@@ -35,9 +36,9 @@ wearer's judgement. Hand tilt is the pitch added to both hands with
 | The Lab ([450390](https://steamdb.info/app/450390/)), main program | 11 | Playable at 90 fps | 1 hang and 2 closes on 2026-12-30 before patches 0021 and 0023 | xrizer 0020-0023. Hand tilt 50 (set after the first session, not confirmed worn); with no tilt the hands point too far down |
 | The Lab: Robot Repair | 1.5 | 90 fps, 0.4 % repeated refreshes; goes back to the main program at the end | None in one run | Proton logging must be off: it ran at 24 fps with `PROTON_LOG=1` (`docs/27`). 4 ms pacer margin (`docs/32`) |
 | The Lab: Xortex | | Playable, confirmed worn | None since patch 0024 | xrizer 0024. Without it the ship goes back to its origin |
-| The Lab: Secret Shop | | Not tried | | A test |
+| The Lab: Secret Shop | | 90 fps, judged good; 14.8 % repeated refreshes (17,396), single frames | None recorded | xrizer 0025. Without it the part ran at 1 fps |
 | Star Wars: Droid Repair Bay ([726910](https://steamdb.info/app/726910/)) | 5 | Playable; 85-93 fps at 100 % render scale (2176x2160 per eye) | None recorded | Uses OpenXR directly |
-| Blast the Past ([943170](https://steamdb.info/app/943170/)) | 1.5 | Playable: wrecking crane, buttons, wheels, levers | None recorded | Hand tilt 0 |
+| Blast the Past ([943170](https://steamdb.info/app/943170/)) | 5 | Playable: wrecking crane, buttons, wheels, levers | The player starts shifted, height and position; recentring does not fix it. Open | Hand tilt 0 |
 | I Expect You To Die ([587430](https://steamdb.info/app/587430/)) | 1 | Playable | None recorded | Hand tilt 50. Centres itself in its first step ("sit and look forward") |
 | Aircar ([1073390](https://steamdb.info/app/1073390/)) | not noted | Reference title; the game draws no hands. With the settings of [80](80-aircar-6dof-yaw-drift-plan.md): very little delay and redraw | None recorded | `WMR_STICK_DEADZONE=0.15`. See [Aircar findings](#aircar-findings-apply-to-every-title) |
 
