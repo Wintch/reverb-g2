@@ -4,6 +4,10 @@ Purpose: change from one VR game to another without waiting, and without the gam
 several titles in a row on Monado, and whoever maintains patches 0161 and 0162. Status: works in the lab, on one machine and with
 one wearer. On 2026-12-31 rounds of three to six titles were played; three stay loaded at a time on an 8 GB card.
 
+**What is published:** the Monado patches and their options, with `monado-ctl`; that is enough to load several titles and change by hand, see
+[How to use it](#how-to-use-it). **What is not:** our own scripts, which open the next title, freeze the one that was left, choose which one to close and
+read the button. Their rules are described here so that they can be written again.
+
 ## Result
 
 Measured on 2026-12-30 (RTX 3060 Ti 8 GB at a 200 W limit, Ryzen 5 5600X, 24 GB of RAM, 90 Hz, 4 ms pacer margin):
@@ -143,7 +147,7 @@ it still uses the card. In three of the five returns from it to SUPERHOT VR the 
 repeated 11 to 20 % of its refreshes, against 2.8 % when the others were frozen. Video memory was nearly full too (7.7 of 8 GB), so which of the two matters is not known.
 Patch 0162 answers this.
 
-**Freeze at once.** The title that was left used to be frozen after 8 s. Hidden, it went on: in the recording, the enemies of SUPERHOT VR had taken
+**Freeze at once.** The title that was left used to be frozen after 8 s. Hidden, it went on: in a recording of ours (not published), the enemies of SUPERHOT VR had taken
 several steps. It is frozen after 1 s now.
 
 ### A title that cannot be frozen (`0162`)
@@ -175,7 +179,8 @@ A frame per minute still moves the game a little: one step, however long the pau
 
 Counted from the moment the round decides to change, average of 27 worn changes to a title that was frozen, in three rounds (65 to 128 ms, half of
 them 82 ms or less). The button is not included: it waits 0.6 s to see whether it is pressed again. The times are Monado's own frame records
-(`XRT_METRICS_FILE`) set against the log of the script that asks for the change.
+(`XRT_METRICS_FILE`) set against the log of our script that asks for the change
+(not published).
 
 | Stage | ms |
 |---|---|
@@ -189,7 +194,7 @@ them 82 ms or less). The button is not included: it waits 0.6 s to see whether i
 The previous title stays on the display during the first part, which is why the gap without a new picture is shorter, 49 ms on average. The largest part is
 starting a program to send one message: a connection that stays open would save most of it. The last step ends at the predicted display time, not
 measured on the panels. Titles that waited hidden took 73 ms on average (18 changes, 48 to 96 ms), I Expect You To Die apart.
-The first two rounds alone, 13 changes, gave 79 ms (65 to 89), the figure in the video of this feature. For comparison, a blink of the eye takes
+The first two rounds alone, 13 changes, gave 79 ms (65 to 89). For comparison, a blink of the eye takes
 [100 to 400 ms](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=100706).
 
 **The hands come along.** The controllers are tracked by Monado, not by the title, so the hands are where they were when the next title appears. In the recorded

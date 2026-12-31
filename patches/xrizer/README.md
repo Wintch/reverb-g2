@@ -3,7 +3,7 @@
 Patches on top of xrizer `main` @ `6c3e45f4c18b014a7aba87282ee0677306315052` (on
 `github.com/Supreeeme/xrizer`, not on the `The-personified-devil` fork). All 26 apply in order
 (`applies-on-base.txt`, applied by `bootstrap-lab.sh sources`) and the 98 unit tests of `cargo test --lib` passed on
-2026-12-30. A frame-timing ring test can fail on a loaded computer with "the reader never got to run": that is thread
+2026-12-31, with `0026` included. A frame-timing ring test can fail on a loaded computer with "the reader never got to run": that is thread
 scheduling, run it again. Build with `--features static-openxr`. xrizer is the working path for
 SteamVR titles on this rig (`docs/23`, `docs/06`).
 

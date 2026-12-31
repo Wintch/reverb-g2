@@ -31,10 +31,10 @@ about it. Status: our own column is measured; the others come from the press and
 
 ## What the wearer notices
 
-- A short black blink, and nothing else, in the wearer's own words. In the slow-motion take the first picture of Interkosmos is black.
-- **The position does not reset.** One tracker serves every game. In the 16 worn changes there was no recentre, and the largest step between two position
+- A short black blink, and nothing else, in the wearer's own words. In a recording of ours (not published) the first picture of Interkosmos is black.
+- **The position does not reset.** One tracker serves every game. No change of game recentres the view by itself. Over the 16 worn changes the largest step between two position
   readings (30 per second) was 1 cm, inside the wearer's normal movement. But each game puts the player at its own place and height.
-  The wearer recentred by hand six times in those five minutes; whether because of that or of slow drift is not known.
+  Apart from the changes, the wearer pressed the recentre button six times in those five minutes; whether because of that or of slow drift is not known.
 - In the second after the change, 9 of the 11 recorded changes gave 84 to 91 new pictures; one gave 81. The other one, the first time I Expect You To
   Die appeared, stopped for almost a second more.
 

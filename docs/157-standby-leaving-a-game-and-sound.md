@@ -2,7 +2,12 @@
 
 Purpose: keep the headset ready between games, give every game the same way out, and explain why a whole round had no sound.
 For: whoever runs a round of games on [docs/156](156-several-games-loaded-at-once.md). Status: works in the lab. The changes between games
-were worn; leaving to the room with the menu button was tested by sending its mark with nobody wearing the headset, not by hand.
+were worn; leaving to the room with the menu button was tested with nobody wearing the headset: the command that the button
+gives was sent from a terminal, and nobody pressed the button.
+
+**What is published:** patch 0026 of [`patches/hello_xr-player`](../patches/hello_xr-player/README.md) (the room and the wear sensor), the Monado patches of
+[docs/156](156-several-games-loaded-at-once.md) and `monado-ctl`. **What is not:** the program that reads the buttons, the return to the room, the automatic
+switch-off and the volume control. They are scripts of our own lab, described here as a design that worked, not as something this repository installs.
 
 ## The buttons
 
@@ -35,7 +40,7 @@ is something with tracking to look at before, between and after games.
 With nobody wearing the headset it switches itself off, after 5 minutes in the room or 10 in a game (the exit was tested with 60 s).
 Monado reads the wear sensor only while the app in front asks for `XR_EXT_user_presence`; without patch 0026 the room never knew.
 
-Leaving a game freezes it, so coming back continues where it was. Three games, each left and one entered again, with marks: all worked.
+Leaving a game freezes it, so coming back continues where it was. Three games, each left and one entered again, with the commands sent from a terminal: all worked.
 Propagation VR is hidden and not frozen, because it closes when it is resumed ([docs/156](156-several-games-loaded-at-once.md)).
 
 ## A round with almost no sound
