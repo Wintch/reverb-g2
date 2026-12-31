@@ -1,6 +1,6 @@
 # Controller constellation: it is blob ownership, not optics (2026-09-13)
 
-Three lab patches (in `patches/monado/unapplied/`) and a retraction of a conclusion reached earlier
+Three lab patches (in `patches/monado/controllers-6dof/`) and a retraction of a conclusion reached earlier
 in the same measurement series. The headline: **the "visibility cliff" this project has carried since August is not a
 distance effect at all**, and the failure it names lives in blob→device correspondence, where
 docs/125's class-A work already was.

@@ -234,8 +234,9 @@ nothing was built or run on a headset.
   595.112.13 (2026-11-23) takes all four patches of `patches/nvidia/`. PR 1275: no movement since 2026-09-17.
   Forum 337744: last post still 2026-11-21.
 - **Fork `pingpongcat/reverb-g2`**, branch `fedora44-controller-6dof` (2026-11-20): an independent worn
-  report on Fedora 44, RTX 4060 + RTX 2060. It has the first headset run of
-  `patches/monado/unapplied/`, four new patches (0117-0120) and measurement tools. It also reports a picture on
+  report on Fedora 44, RTX 4060 + RTX 2060. It has the first headset run of the
+  controller patches of the time (then `patches/monado/unapplied/`), four new patches numbered 0117-0120 in the fork (not
+  the ones of the same numbers here) and measurement tools. It also reports a picture on
   stock 615.78.08 at an 11.11 ms frame period, with the refresh rate not independently verified. No pull
   request was opened. Not reproduced here.
 

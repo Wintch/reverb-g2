@@ -16,7 +16,7 @@ here is worse than no entry, so update in place rather than leaving it to rot.
 - **Monado** -- `gitlab.freedesktop.org/monado/monado` -- the OpenXR runtime the whole
   stack runs on. Our G2 driver work lives in `patches/monado/`, pinned on `main@735e29e4e`
   (`patches/monado/README.md` lists the series). The MR-sized pieces are submitted
-  upstream (see below); the controller 6DoF work in `patches/monado/unapplied/` is not
+  upstream (see below); the controller 6DoF work in `patches/monado/controllers-6dof/` is not
   filed.
 - **Basalt** -- `gitlab.freedesktop.org/mateosss/basalt` -- the VIO/SLAM library behind
   head tracking (`VIT_SYSTEM_LIBRARY_PATH`). Our patches are in `patches/basalt/` (collapse fixes, queue bounds,
@@ -58,7 +58,7 @@ here is worse than no entry, so update in place rather than leaving it to rot.
   -- an existing, working reference implementation of WMR controller 6DoF via constellation
   tracking (used by Envision-XR; wiki updated 2026-07-30 as of the last check). Our own
   constellation series (`patches/monado/0012`-`0015` applied, the rest in
-  `patches/monado/unapplied/`) is an independent implementation, not a merge of this fork --
+  `patches/monado/controllers-6dof/`) is an independent implementation, not a merge of this fork --
   a trial merge was done once (8 conflicts, all mechanical CMake/device-list wiring, none
   touching our own patched files) and abandoned, not because it failed, but to avoid
   rewriting code under active upstream review at the time. Worth revisiting if our own

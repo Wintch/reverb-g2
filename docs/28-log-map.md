@@ -94,7 +94,7 @@ The flags are not decoration. An untracked controller still reports a completely
 position, because Monado pins untracked devices at a fixed offset from the tracking origin
 (`u_builder_helpers.c`: `(±0.2, 1.3, -0.5)`), so **a bare XYZ triplet cannot be told apart
 from a real one**. `pos:` (VALID) and `trk:` (TRACKED) are what distinguish them. When the
-constellation series reaches 0017 (still unapplied, in `patches/monado/unapplied/`), `trk:` flips to `OK` and the numbers start moving —
+constellation series reaches 0017 (in `patches/monado/controllers-6dof/`, built only with `CONTROLLERS_6DOF=1`), `trk:` flips to `OK` and the numbers start moving —
 a binary criterion needing no interpretation.
 
 **Known gap:** these lines go to the player's stdout. Run by hand they are on the terminal;

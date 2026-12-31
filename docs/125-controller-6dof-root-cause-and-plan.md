@@ -3,6 +3,11 @@
 **Report, 2026-09-13:** the controllers do not respect position. In 3DoF they behave well; in
 6DoF they still fail quite often.
 
+**Current state, settings and reach: [docs/03](03-controllers.md).** This document keeps the failure analysis and the plan.
+Done since it was written: an offline replay tool for recordings (patch 0135), a heading log (0107), tilt correction while
+moving (0138, 0145) and leaving a wrong trusted heading (0146), all in
+[`patches/monado/controllers-6dof/`](../patches/monado/controllers-6dof/applies-on-series.txt).
+
 This document is a read of the existing record, not new measurement. Everything numbered below
 was measured earlier and is cited to where it lives. The point of writing it is
 that the constellation work stopped in late August at a **named next lever** that was never
@@ -127,7 +132,7 @@ Each of these was measured, and the measurement is in the record:
 - **Tuning the gravity gate.** Blind to yaw by construction — yaw does not move the down vector.
   Also: at its suggested 14° it is a **net negative** (right hand presence 47.2% → 1.8%, delivery
   cut 4×) because that default came from a *static desk* capture. Worn value is
-  `WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG=30`, via patch 0084 (`patches/monado/unapplied/`).
+  `WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG=30`, via patch 0084 (`patches/monado/controllers-6dof/`).
 - **Tuning the yaw prior.** It is **provably inert** — zero rejections across a whole session
   while 3900 solve-yaw corrections ran with errors up to 22.8°. It cannot be tuned into
   usefulness: 98.8% of samples sit below 30°, and the ghost's own error lives inside the same
@@ -138,7 +143,8 @@ Each of these was measured, and the measurement is in the record:
   associations the ordinary path needs.
 - **Waiting for `solve_yaw_locked`.** The lock is not the blocker; it forms under motion on both
   hands. Note also that it is **monotonic** — it means "has ever converged", never "is converged
-  now", so it is not usable as a live trust signal without changing it.
+  now", so it is not usable as a live trust signal without changing it. (Patch 0146 changed this: 8 agreeing frames to
+  trust a heading, and a wrong one is replaced.)
 - **"The left hand is worse."** Long carried, now destabilised: the hands **invert** between
   consecutive windows on identical config with the wearer changing nothing (L 3.6/R 62.1, then
   L 74.5/R 0.0). A blob-ownership competition was proposed as the explanation and **refuted by
@@ -194,7 +200,8 @@ iterations and each one currently costs a donning.
 > **Correction, 2026-12-30:** part of this path does exist. Monado's constellation tracker has its own recorder
 > (`CONSTELLATION_TRACKER_DATA_RECORDER_OUTPUT=<file>`) and a player in `monado-gui`
 > (`CONSTELLATION_TRACKER_DATASET_FILENAME`). The EuRoC recorder described below is a different one, and what is said
-> about it still holds. Three worn sessions were recorded this way (§10).
+> about it still holds. Worn sessions are recorded this way, and patch 0135
+> replays them without a GUI, which covers items 2 and 3 of the list below.
 
 **The EuRoC datasets are not that path, and one assumption to the contrary is wrong.** The G2 runs two separate
 camera streams with different exposures — `cam_sinks` for SLAM frames and `ctrl_cam_sinks` for
@@ -251,7 +258,7 @@ Everything here attacks the circle in §3 rather than thresholding inside it.
    is decidable and is cheap in CPU — which matters, because `docs/40` showed the search has a
    real CPU budget problem and a 3 ms cap cuts real matches.
 3. **Photometric / structural LED identification.** A per-device, per-blob brightness log was
-   added during the investigation (patch 0111, in `patches/monado/unapplied/`); nobody has looked at whether it
+   added during the investigation (patch 0111, in `patches/monado/controllers-6dof/`); nobody has looked at whether it
    discriminates. If LEDs are distinguishable by
    anything other than geometry, the ambiguity that creates class A disappears entirely. Highest
    payoff, least evidence so far.
@@ -286,7 +293,7 @@ reasoning about the code was retracted.
 
 ## 10. First usable worn result (2026-12-30)
 
-Setup: Monado `735e29e4e` with the applied series and all of `patches/monado/unapplied/` except 0024, both controllers on
+Setup: Monado `735e29e4e` with the applied series and the controller patches of the time (now `patches/monado/controllers-6dof/`), both controllers on
 a host Bluetooth adapter (`docs/136`), head in 6DoF at 90 Hz. Settings: `WMR_CONSTELLATION_CONTROLLERS=1`,
 `WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG=30`, `WMR_CONTROLLER_SOLVE_YAW_CORRECT=0.05`,
 `WMR_CONSTELLATION_YAW_PRIOR_DEG=60`, `WMR_CONSTELLATION_SEED_PRIOR=1`. One wearer, one room.
@@ -299,7 +306,9 @@ a host Bluetooth adapter (`docs/136`), head in 6DoF at 90 Hz. Settings: `WMR_CON
 
 - In the first session position was tracked in about 80 % of the samples while the hands were in use. Monado used 240 to
   355 % of a CPU core.
-- **The left hand is not explained.** The recording shows no swap with the right hand and no wrong place. In steady play
+- **The left hand of this session is not explained.** A later case of a hand that never appears had a wrong trusted
+  heading, fixed by patch 0146; whether this session had the same cause is not known. The recording shows no swap with the right
+  hand and no wrong place. In steady play
   the left had no solve for more than 0.5 s during 7.6 % of the time (right: 1.5 %), with gaps of up to 3 s, and the
   driver's gravity gate dropped 7.9 % of its solves (right: 0.2 %). It was also low, more than 40 degrees below the cameras in
   81 % of its solves (right: 59 %). That makes it worse than the right hand, but not enough to say "almost not seen". The
@@ -309,15 +318,16 @@ a host Bluetooth adapter (`docs/136`), head in 6DoF at 90 Hz. Settings: `WMR_CON
   (20.6 degrees) to it. That is a candidate, not a finding.
 - In steady play, the right hand's jumps of 10 cm and more came after gaps in the solves, not inside continuous tracking.
 - The jump to a common point is the placeholder used once the last optical sample is too old. The hold and the smoothing
-  are two new options, off by default and not published yet.
+  are two options, off by default (patch 0118).
 - **Hand lag, estimated offline.** The position the game gets is about 40 ms old and was not predicted. Replaying the
-  recorded solves of three sessions through the filter at that age, against the later solves (an estimate, not worn yet):
+  recorded solves of three sessions through the filter at that age, against the later solves (an offline estimate; the
+  settings in docs/03 use the 50 ms cap):
 
   | Median error at hand speed | below 0.1 m/s | 0.1 to 0.5 | 0.5 to 1.5 | above 1.5 |
   |---|---|---|---|---|
   | Smoothing at 2 Hz, no prediction (as worn) | 3.0 mm | 9.3 mm | 32.0 mm | 50.9 mm |
   | Smoothing at 2 Hz, prediction capped at 50 ms | 2.1 mm | 4.9 mm | 12.5 mm | 31.4 mm |
 
-  The prediction is adapted from patch 0117 of the fork `pingpongcat/reverb-g2`. That fork's own smoothing values (0.7 Hz, beta 3)
+  The prediction (patch 0122) is adapted from patch 0117 of the fork `pingpongcat/reverb-g2`. That fork's own smoothing values (0.7 Hz, beta 3)
   lag more on these recordings: 27.2 mm at 0.5 to 1.5 m/s with the same prediction.
-- Not known: whether this repeats in another room or light, the cause of the pitch, and what the prediction feels like when worn.
+- Not known: whether this repeats in another room or light, and the cause of the pitch.

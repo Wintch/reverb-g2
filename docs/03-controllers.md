@@ -1,138 +1,166 @@
-# 03 — G2 WMR Controllers: status, fixes, pairing protocol, and open items
+# 03 — G2 motion controllers: 6DoF, setup, limits, pairing
 
-Later controller work lives in other docs: 6DoF root cause and plan in `docs/125-controller-6dof-root-cause-and-plan.md`
-and `docs/126-constellation-blob-ownership.md`; the controllers on a host Bluetooth adapter in
-`docs/136-g2-controllers-system-bluetooth.md` (and `docs/138-oasis-ignition-system-bt-controllers.md` for Oasis/SteamVR);
-the input map in `docs/49-controller-input-map.md`; battery management in `docs/46-battery-management.md`.
+Purpose: entry point for the controllers. For: anyone running a G2 on Linux, and whoever works on the driver. State:
+both hands track in 6DoF in games, experimental, needs patches that are not in the applied series.
+
+## Current state
+
+| Function | State |
+|---|---|
+| Buttons, sticks, triggers, grips | work ([input map](49-controller-input-map.md)) |
+| Rotation (3DoF) | works with the applied series; position is estimated |
+| Position (6DoF) | optical tracking by the headset's cameras; up to about 70 % of the arm, see [reach](#reach) |
+| Vibration | opt-in over host Bluetooth, not validated ([136](136-g2-controllers-system-bluetooth.md)) |
+
+6DoF was measured with both controllers on a host Bluetooth adapter ([136](136-g2-controllers-system-bluetooth.md)),
+Monado 735e29e4e, Basalt 805c978, xrizer and Proton Experimental, everything in containers. It has not been measured
+over the headset's own radio. Titles played with both hands include I Expect You To Die and Propagation VR (with a 50 degree
+hand tilt) and Blast the Past (tilt 0); [the full list](23-game-compatibility.md#current-stack). The tilt is set with `XRIZER_HAND_TILT_FILE`
+([patches/xrizer](../patches/xrizer/README.md#hand-pitch)).
+
+## Set it up
+
+1. **Build.** On Monado 735e29e4e, apply the 76 patches of
+   [applies-on-base.txt](../patches/monado/applies-on-base.txt) and then the 81 of
+   [controllers-6dof/applies-on-series.txt](../patches/monado/controllers-6dof/applies-on-series.txt), with plain `git am`:
+
+   ```bash
+   dir=/path/to/reverb-g2/patches/monado/controllers-6dof   # run inside the Monado tree, after the 76
+   grep -v '^#' "$dir/applies-on-series.txt" | sed "s|^|$dir/|" | xargs git am
+   ```
+2. **Adapter.** Bond the controllers to a host Bluetooth adapter ([136](136-g2-controllers-system-bluetooth.md)) and put
+   the adapter on a USB extension near the player. In a rear port of the computer, reports were lost for up to 1.9 s at
+   playing distance; on the extension there was no hole over 0.06 s while playing. RSSI does not predict it.
+3. **Controllers on** before `monado-service` starts. Keep the room light on: the reach figures were taken with it.
+4. **Set these for `monado-service`** (the set that was worn):
+
+   ```bash
+   # controllers
+   WMR_CONSTELLATION_CONTROLLERS=1
+   WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG=30
+   WMR_CONTROLLER_SOLVE_YAW_CORRECT=0.05
+   WMR_CONSTELLATION_YAW_PRIOR_DEG=60
+   WMR_CONSTELLATION_SEED_PRIOR=1
+   WMR_CONSTELLATION_HOLD_MS=600000        # a lost hand stays where it was last seen
+   WMR_CONSTELLATION_POS_FILTER=2
+   WMR_CONTROLLER_CAM_EXPOSURE_US=2000
+   WMR_CONTROLLER_POS_HORIZON_MS=50        # bounded position prediction
+   WMR_CONTROLLER_POS_CAM_HOLD_MS=30       # position stays on one camera, less jitter
+   WMR_CONTROLLER_GRAVITY_PULL=1           # corrects tilt while the hand moves
+   # head tracking and frame pacing used with them
+   WMR_CAM_TS_MID_EXPOSURE=1
+   SLAM_PREDICTION_TYPE=2
+   SLAM_PRED_FREEZE_POSITION=1
+   SLAM_PRED_POSITION_HORIZON_MS=60
+   SLAM_CORRECTION_SPREAD_MS=25
+   SLAM_CORRECTION_AVG_N=3
+   SLAM_QUAT_NORM_CHECK=1
+   SLAM_SESSION_ANCHOR_RADIUS_CM=300
+   VIT_QUEUE_DEPTH=1
+   XRT_COMPOSITOR_SCALE_PERCENTAGE=85
+   U_PACING_APP_PIPELINED=false
+   ```
+
+   `XRT_COMPOSITOR_SCALE_PERCENTAGE=85` was chosen for one heavy title; raise it for lighter ones (Droid Repair Bay ran at
+   85-93 fps at 100 %). For the floor at your eye height add `XRT_RECENTER_HEAD_HEIGHT` and run `monado-ctl -c` once the
+   headset is on ([23](23-game-compatibility.md#start-height-and-position)).
+
+   Some worn runs also set `WMR_CONTROLLER_CAM_EXPOSURE_FILE=<file>`, a live exposure control. It starts in automatic
+   mode; write `manual 2000` into the file to keep the fixed value. `CONSTELLATION_TRACKER_DATA_RECORDER_OUTPUT=<file>`
+   records the camera frames' tracking data for offline replay.
+
+Leave the LED level and the left-hand gyro options unset (see [tried and dropped](#tried-and-dropped)).
+
+## Reach
+
+Best round, 200 s, room light on. *Solvable*: the recorded camera frames give a pose of at least 6 LEDs under 1.5 px when
+replayed without gates. *Kept*: the game received it.
+
+| Distance to the headset | Left solvable / kept | Right solvable / kept | LEDs matched (left / right) |
+|---|---|---|---|
+| 15-25 cm | 31 / 23 % | no data | 7.4 / no data |
+| 25-35 cm | 70 / 67 % | 82 / 78 % | 7.0 / 6.3 |
+| 35-45 cm | 95 / 92 % | 96 / 93 % | 7.3 / 6.9 |
+| 45-55 cm | 98 / 92 % | 89 / 83 % | 6.6 / 5.7 |
+| 55-65 cm | 78 / 53 % | 73 / 57 % | 5.5 / 5.3 |
+| 65-75 cm | 26 / 12 % | 22 / 9 % | 5.1 / 5.1 |
+
+Worn, it tracks up to about 70 % of the arm in any direction (up, down, forward), and slow and medium movement is almost
+perfect. Share of the time with a position newer than 0.12 s by turn rate: at 120-240 deg/s 77 % left and 82 % right; at
+240-400 deg/s 60 % left and 48 % right (only 3-5 s of data at that rate).
+
+## Limits
+
+- **Past 65 cm** the hand is mostly lost.
+- **Fast movement** loses the hand even close to the headset; it recovers quickly. At 1-2 m/s the optical tracker solves far
+  fewer frames, and a shorter exposure does not help (500, 1000 and 2000 us tried).
+- **Angular velocity** is given in world space since patch 0159 (predicted orientation at 33 ms over 4 rad/s: median error
+  16.1 degrees before, 1.7 after, on recordings). No wearer has judged it.
+- **A headset that drops off the USB bus** gets its sensors back (patch 0160), not its tracking cameras: restart
+  `monado-service` ([06](06-known-issues.md#the-headset-drops-off-usb-while-running)).
+- **Near hands** can be rejected: one session had 63-90 % solvable at 15-25 cm and only 23-52 % kept. Open.
+- **Tilt:** the left hand kept a tilt error over 30 degrees in about 10 % of replayed samples; wrong camera solves are
+  the believed cause, not confirmed.
+- **Heading recovery** (replacing a wrong trusted heading) is covered by unit tests only; it has not fired live.
+
+## What made it usable
+
+| Symptom | Fix |
+|---|---|
+| Hands frozen or tilted: the IMU fusion only corrected tilt while the controller was still | `WMR_CONTROLLER_GRAVITY_PULL=1` (default 0). In replay, right hand: tilt error over 30 degrees in 37 % of samples before, 0-1 % after |
+| A hand that never appears: one solve within 15 degrees was enough to trust a heading, and a wrong one made the 60 degree prior reject every correct solve | always on: 8 consecutive agreeing frames to trust a heading, and it is replaced when rejected solves agree on another for 1 s with none accepted |
+| Reports lost at playing distance | adapter placement (above) |
+| Jitter between cameras | `WMR_CONTROLLER_POS_CAM_HOLD_MS=30` |
+| Punches and throws not registering: the linear velocity was always zero but flagged valid | always on since patch 0158; worn in SUPERHOT VR |
+
+## Tried and dropped
+
+- **More camera exposure** (light on, right hand, stepped live): 1000 us 62 % tracked, 2000 us 60 %, 4000 us 12 %,
+  6000 us 1 %, with 7, 18, 40 and 51 blobs per image. More exposure adds room light, not LEDs.
+- **LED pulse level** (`WMR_CONTROLLER_LED_INTENSITY`). The number is inverse: 60 is bright, 200 and more are dim
+  (solvable 32 % at 200, 14 % at 399, right hand). Level 60, better than the power-on level in an earlier test, was worse
+  worn in a game: losses per 10 s at 35-50 cm went from 4.1 to 8.3 (left) and 3.9 to 7.0 (right), plus 25 s with neither
+  hand solvable (cause not proven). The controller keeps the last level until it is power-cycled.
+- **`U_PACING_APP_EXCLUDE_SLOT_WAIT=1`**: late frames unchanged (about 64 %). `U_PACING_APP_PIPELINED=true` on top:
+  55-59 %, no difference to the wearer.
+- **Left-hand gyro options** (`WMR_CONTROLLER_LEFT_YAW_GYRO_INVERT`, `WMR_CONTROLLER_LEFT_GYRO_FIT`): with them the axes
+  are 5 degrees off on this unit, without them 0.4-0.6 degrees. Keep them off.
 
 ## How the controllers communicate
 
-The G2 controllers do NOT talk Bluetooth to the PC: they talk **real Bluetooth to the
-headset's internal radio** (FCC filing: band 2402-2480 MHz, 0.015 W, "controllers' Bluetooth" —
-`docs/10`), and their packets travel **tunneled through the same HID stream**
-that carries the headset's IMU, camera timestamps, and status (`wmr_hmd_controller.c`).
-Key consequence: during firmware/calibration reads for a controller, everything else shares
-the channel — and that's where the fragility lived.
+Two paths, one driver family:
 
-No pairing is needed on Linux for a normal session: the bond lives in the headset radio and
-survives power cycles, USB re-enumerations and OS changes. Turn the controllers on **before**
-monado-service starts: they are only surfaced to the runtime while the headset device is being
-created, and there is no hotplug path (see "What was broken" and "Auto-sleep" below). Creating
-a *new* bond through the headset radio is the part Linux cannot do yet (see "Pairing").
+- **Headset radio** (factory bond). The controllers talk Bluetooth to the headset's own radio (2402-2480 MHz,
+  [10](10-resources.md)) and their packets are tunneled through the headset's HID stream, shared with the headset's
+  IMU, camera timestamps and status (`wmr_hmd_controller.c`). No pairing is needed: the bond survives power cycles, USB
+  re-enumerations and OS changes.
+- **Host Bluetooth adapter** (`wmr_bt_controller.c`), after re-bonding them ([136](136-g2-controllers-system-bluetooth.md);
+  for Oasis/SteamVR, [138](138-oasis-ignition-system-bt-controllers.md)).
 
-## What was broken (upstream, verified by reading the code on 2026-08-04)
+With the applied series, turn the controllers on **before** `monado-service` starts; there is no hotplug path. The
+controllers-6dof series reopens a Bluetooth controller whose HID node goes away, but a paired controller with no node at
+service start still gets no device.
 
-**Connection:**
-- A single 250ms timeout per firmware command, with no retry at any level.
-  A lost reply (very frequent on a shared channel) = controller NULL **for the entire session**.
-- The controller status request was sent ONCE at startup. A controller powered off at
-  that moment = invisible forever.
-- Wait WITHOUT timeout for the first status: a lost reply would hang the entire startup
-  (upstream had it marked with @todo).
-- Unconditional 10ms sleep per chunk made the calibration read take seconds —
-  widening the failure window.
-- On the direct BT transport (other WMR headsets): a transient read error would kill
-  the thread permanently while the device remained registered (mute controller).
+## What the applied series fixes
 
-**Inputs (driver bugs, not even transport-related):**
-- Stick with no clamp on the negative end (-1.0005, violates OpenXR) and no deadzone → drift.
-- The grip click received the analog value: any light pressure = click.
-- **Haptics dead for a double reason**: an output name that the bindings never reference
-  + `set_output` never implemented.
-- Input timestamps always 0 (breaks OpenXR's `lastChangeTime`).
-- Typos: x/y labels swapped in the debug GUI, loop using `inputs[0]` instead of `inputs[i]`.
+Numbers and upstream status in [patches/monado](../patches/monado/README.md) and [18](18-monado-upstreaming.md).
 
-## What we fixed (`patches/monado/`, see its README for current numbering and upstream MR status, `docs/18`)
-
-| Fix | What it does |
+| Area | Fix |
 |---|---|
-| Inputs | stick clamp+deadzone, correct squeeze_click, haptic output name, timestamps, typos |
-| Firmware reads | 3x retry with backoff, pacing 10ms→1ms, leak fix |
-| Status wait | bounded startup wait (~10 s) for both controllers, re-requesting status once per second inside the window (`patches/monado/0003`); the periodic re-request was dropped (`docs/18`) |
-| Direct BT thread | tolerates transient errors (gives up after 10 in a row) |
-| `wmr_controller_hp.c` | missing native remap to `microsoft/motion_controller` (`patches/monado/0011`, below) |
+| Inputs | stick clamp and dead zone, `squeeze/click` threshold, haptic output name, input timestamps, label typos |
+| Firmware reads | 3 retries with backoff, 1 ms pacing, leak fix |
+| Status wait | bounded (~10 s) wait for both controllers, re-requesting once per second |
+| Direct Bluetooth thread | tolerates transient read errors (gives up after 10 in a row) |
+| Bindings | native `microsoft/motion_controller` profile (`patches/monado/0011`) |
 
-### The native `microsoft/motion_controller` profile never bound anything
+The HP driver had remap tables only for the Touch and simple profiles, so no binding suggested under
+`microsoft/motion_controller` ever resolved. Active-profile selection walks the driver's table in order, so an app that
+also suggests `oculus/touch_controller` gets that one. The G2 has no touchpad (it has X/Y/A/B), which the generic WMR
+profile cannot express; touchpad controllers are in [62](62-who-else-can-use-this.md). In the Touch
+profile `menu` exists only on the left hand, and `squeeze` has only a `value` component.
 
-Found while verifying the player's thumbstick seek (`docs/02-player-360.md`): the
-stick did nothing. `wmr_controller_hp.c` (the HP-specific driver, not the generic
-WMR one) identifies itself as `XRT_DEVICE_HP_REVERB_G2_CONTROLLER` and names its inputs
-`XRT_INPUT_G2_CONTROLLER_*` — but it only ships remap tables (`binding_profiles[]`) for
-the `XRT_DEVICE_TOUCH_CONTROLLER` and `XRT_DEVICE_SIMPLE_CONTROLLER` profiles. It's missing
-the one for the native `XRT_DEVICE_WMR_CONTROLLER` profile (the one corresponding to
-`/interaction_profiles/microsoft/motion_controller`, what hello_xr and most apps
-request for WMR hardware).
-
-`oxr_input.c:get_binding()` only resolves a binding if the device name matches
-the direct profile's, **or** if there's a remap table for that profile — with neither of
-these two conditions, it silently discards the binding (`profile->xname != xdev->name && xbp == NULL`).
-Consequence: on real G2 hardware, **no binding under `microsoft/motion_controller`
-ever resolved** — not just the thumbstick, but also grip/squeeze/quit for that profile.
-Fix: `wmr_inputs[]`/`wmr_outputs[]` plus an entry in `binding_profiles[]` for
-`XRT_DEVICE_WMR_CONTROLLER`, same pattern as the existing touch/simple tables.
-
-**The patch alone was not enough for hello_xr** (verified against
-`oxr_interaction_profile_array.c:134-172`): active-profile selection walks
-`xdev->binding_profiles[]` **in order** and settles on the first profile the app has
-suggested. Entry [0] of the driver is the remap to Oculus Touch (the G2 has X/Y/A/B, which
-the WMR profile can't express), so hello_xr — which suggests bindings for Touch —
-always gets the `oculus/touch_controller` profile, never WMR. That was also what masked the
-bug: pose/grab/quit worked via Touch. The patch matters for apps that only suggest the WMR
-profile (the common case for WMR-era apps); for our player the real fix was to mirror its
-bindings (seek/pause/recenter) into the `oculus/touch_controller` block of hello_xr.
-
-**Why the WMR profile can't express the G2's buttons:** the generic `microsoft/motion_controller`
-OpenXR profile models the *original* WMR controller, which has a circular **touchpad** below the
-thumbstick — Acer, Samsung Odyssey, Lenovo Explorer, Dell Visor and the first HP Reverb all
-shipped that hardware. **The G2 is the one model in the family that removed the touchpad** for
-plain X/Y/A/B buttons — a real physical difference, not a Monado quirk. Monado has two separate
-driver files, dispatched by controller PID in `wmr_controller_create()`: `wmr_controller_og.c`
-(touchpad, `WMR_CONTROLLER_PID`/`ODYSSEY_CONTROLLER_PID`) and `wmr_controller_hp.c` (this headset's
-`REVERB_G2_CONTROLLER_PID`, no touchpad). This chapter is scoped to the G2's own controller;
-`docs/62` carries the broader picture for touchpad-equipped controllers.
-
-Two details of the Touch profile: `menu` only exists on the left hand (suggesting it for the
-right makes the ENTIRE `xrSuggestInteractionProfileBindings` fail), and `squeeze` only has a
-`value` (float) component — a boolean action bound there is legal, Monado applies a 0.7
-threshold to it (`oxr_input_transform.c:323-326`).
-
-The player prints, when the controllers connect, the active profile per hand
-(`Active profile /user/hand/...`) and the source of each action — for any dead input,
-check that first.
-
-Expected net effect of the fixes: controllers connect reliably when powered on before monado-service (a failed fw-read
-is retried; controllers that are off at startup are not hot-added), sticks stay centered
-without drift, and grip behaves correctly.
-
-## How to verify
-
-```bash
-./jack-in.sh 3dof     # controllers on BEFORE launching (no hotplug path)
-grep -E "left:|right:" ~/Documents/linux_vr_base/jack-in.log
-# should say: left: HP Reverb G2 Left Controller / right: HP Reverb G2 Right Controller
-
-# debug GUI with per-controller panels (live sticks, battery, IMU):
-XRT_DEBUG_GUI=1 on the service; see the "WMR HMD" panel and each controller's panel.
-```
-
-Connection stress test: 10 service startup cycles with controllers powered on
-→ must connect 10/10 (before: ~50%). Stationary sticks must read exactly (0,0).
-
-## What's still missing (and why)
-
-1. **Vibration over the headset tunnel**: the output name now resolves, but the tunnelled wire command
-   for the motor is not decoded. Over the host-Bluetooth path the haptics format is known and works
-   (Output report id 4; how to stop a vibration is still open, `docs/136`); a `set_output` plumbing patch
-   for the tunnelled path is in `patches/monado/unapplied/` (0078).
-2. **Positional tracking (6DoF)**: the stock WMR driver is orientation-only by code
-   (`position_tracking = false`). The optical **constellation** infrastructure exists upstream
-   and builds in our tree; the headset camera separates controller frames (frametype 0x2) and the
-   LED geometry is parsed from the controller's own calibration. With the unapplied patches it was usable
-   when worn for the first time on 2026-12-30, with the left hand still failing in a game (`docs/125` §10). Wiring,
-   root causes and measurements are in `docs/125` and `docs/126`.
-3. The deep refactor of fw-read (a state machine in the dispatch instead of stealing the
-   stream) — upstream already requests this in an @todo; our retries make it unnecessary in
-   practice, but it's the elegant solution to propose in an MR.
+Check: `monado-service`'s log shows `left: HP Reverb G2 Left Controller` / `right: ... Right Controller`;
+`XRT_DEBUG_GUI=1` shows live sticks, battery and IMU per controller. Resting sticks read (0,0).
 
 ## Pairing
 
@@ -394,49 +422,30 @@ on/off (`SET_FEATURE {0x04, 0x01}` / `{0x04, 0x00}`). "It's protection" is an in
 behavior plus the observed symptom; a `capture-hid.sh`-style capture spanning a sleep transition would
 settle it.
 
-## Controller orientation: right hand solved, left hand nearly there
+## Orientation
 
-The long-standing orientation debt (constellation-fed orientation wrong for one hand) was diagnosed
-with two instruments this project now treats as standard:
+Both hands follow the OpenXR grip convention for rotation. Heading has no absolute reference (no magnetometer):
+`WMR_CONTROLLER_SOLVE_YAW_CORRECT` (controllers-6dof series) pulls it towards the optical solves. The applied series
+carries two left-controller gyro corrections (`0062`, `0071`), both off by default and to be left off on the unit
+measured (above). All eight factory calibration matrices of the two controllers are proper rotations.
 
-1. **Labeled-motion capture**: still 10 s → several reps of pure pitch → still → pure roll → still →
-   pure yaw → still, per hand, with `WMR_CONTROLLER_CALIBRATION_LOG=1`, segmented offline by gyro
-   magnitude into a per-phase dominant-axis table. A plain live A/B tried first only burned a candidate
-   and taught the lesson that composing rotations can never fix a reflection.
-2. **Figure-8 test**: a real 3D figure-8 traced by the wearer's hand while watching the gizmo. It
-   separates a **constant offset** (the figure-8 closes, just rotated) from **precession** (it winds up
-   extra turns and never closes), which no static or single-motion capture can tell apart.
-   Both instruments need the controller-pose gizmo to render correctly, which required fixing a
-   per-face-color mesh bug in the player (`patches/hello_xr-player/0016`, `0018` and `0019`: gizmo, per-axis
-   colours and positive-tip caps that make handedness readable at a glance).
+To diagnose orientation, record labelled motions (still, pitch, still, roll, still, yaw, per hand, with
+`WMR_CONTROLLER_CALIBRATION_LOG=1`, controllers-6dof series) and trace a figure-8 while watching a controller gizmo: a
+constant offset closes the figure, drift does not.
 
-**Right hand: correct.** The raw fused orientation already matches the OpenXR grip convention
-(pitch +X, roll -Z, yaw +Y; R = identity). Its only defect was the missing absolute yaw reference
-(below); with that fixed it was fully correct for the first time.
+## Open
 
-**Left hand: dominant defect fixed, small residual.** The left controller matches the right on pitch and
-roll but is yaw-inverted: two axes correct, one sign-flipped, a **reflection** (determinant -1). A fixed
-quaternion composed onto the output can never fix that (a composition of proper rotations is proper),
-which is why the earlier A/B menu (live axis transforms, a plain conjugate) never worked.
-`WMR_CONTROLLER_LEFT_YAW_GYRO_INVERT` (`patches/monado/0062`) negates the left controller's
-calibrated gyro Y before fusion. Logging both hands' factory calibration matrices and determinants
-showed **all eight proper**, so the reflection is not a recoverable factory-calibration artifact; its
-origin (raw ADC axis wiring, or a per-hand frame convention Microsoft handles driver-side) is unknown.
-Extending the negation to the accelerometer (reasoned from a frame-reconciliation algebra) was reverted
-(`patches/monado/0064`) after the figure-8 showed the two-sensor version precesses while gyro-only closes.
+- Reach past 65 cm, near hands, fast movement.
+- Why a device sometimes owns no blobs ([126](126-constellation-blob-ownership.md)) and the yaw ghost
+  ([125](125-controller-6dof-root-cause-and-plan.md)).
+- Vibration: over host Bluetooth, how to stop it is unknown ([136](136-g2-controllers-system-bluetooth.md)); over the
+  headset tunnel the motor command is not decoded (`controllers-6dof/0078` has the plumbing only).
+- Pairing through the headset radio from Linux (above).
 
-**Heading, not axes, was what remained.** With no magnetometer nothing anchors yaw the way gravity anchors
-pitch/roll, so boot attitude was adopted as heading. `WMR_CONTROLLER_SOLVE_YAW_CORRECT`
-(`patches/monado/unapplied/0066`) nudges fusion's heading toward gate-accepted constellation solves
-(reusing the Rx180 gravity-gate bridge of `unapplied/0047`), gain-limited and capped per step. First
-hardware contact caught two bugs, an unwrapped yaw error stepping the long way around the circle and
-near-pure-yaw ghost solves un-locking a good heading, both fixed in `unapplied/0067`. After the fix both
-controllers converge and lock: right to `0.0°` in 140 corrections, left to `-0.1°` in 240.
+## Related
 
-**What is left**: before the matrix fit, the left controller's figure-8 drifted slowly about a combined phantom axis, a few
-degrees of cross-axis misalignment beyond the sign flip that integrates over a multi-turn motion yet is
-imperceptible in a static capture. The turntable/cradle fit of the left gyro matrix was done and shipped as
-`patches/monado/0071` (`WMR_CONTROLLER_LEFT_GYRO_FIT`) together with `0062`, leaving a residual of about 4 degrees
-(RMS 4.25 degrees at fit; see `docs/47`). The heading-correction experiments `0066`/`0067` remain
-unapplied (`patches/monado/unapplied/`). Position acquisition
-slowness remains the separate constellation-matching thread (`docs/125`, `docs/126`).
+[46](46-battery-management.md) battery, [47](47-calibration-onboarding.md) calibration and a new unit,
+[49](49-controller-input-map.md) input map, [83](83-calibration-knobs.md) knobs,
+[125](125-controller-6dof-root-cause-and-plan.md) 6DoF root causes and plan,
+[126](126-constellation-blob-ownership.md) blob ownership, [129](129-phase-a-exposure-led-ab-2026-09-23.md) exposure and
+LED desk A/B, [136](136-g2-controllers-system-bluetooth.md) host Bluetooth.

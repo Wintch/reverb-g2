@@ -41,40 +41,54 @@ decision, not a default: it replaces the driver with 595-open (`bootstrap-lab.sh
 when a different driver is loaded; the stacks are mutually exclusive), and `docs/20` documents that
 a connected headset can take the KDE desktop down with it.
 
-## Annoying "USB Audio" popup reconnecting every few seconds: silenced, not fixed
+## Headset sound cuts out
 
-The headset audio (`0bda:4c15`) cycles disconnect/reconnect (~30 s historically, 5-10 s at worst).
-The underlying cause of the USB cycling was not investigated; only the popup was silenced, in two
-layers:
+**Symptom:** the headset's sound (and microphone) disappears for a few seconds, again and again. The desktop may
+show a "USB Audio" popup each time.
 
-1. A WirePlumber rule (`scripts/wireplumber/51-disable-reverb-headset-audio.conf`, install to
-   `~/.config/wireplumber/wireplumber.conf.d/`, then `systemctl --user restart wireplumber`) marks
-   the device (`device.vendor.id`/`device.product.id` = `0bda`/`4c15`) as `device.disabled`, so
-   WirePlumber never creates an audio node for it. Verified: `/proc/asound/cards` and `pw-dump` no
-   longer list the device after a reconnection cycle.
-2. That is not enough: the same device exposes a separate HID interface ("Generic USB Audio
-   Consumer Control", media buttons) that **`systemd-logind` re-"watches" on every reconnection**
-   (`Watching system buttons on /dev/input/eventN`), which kept triggering the popup.
-   `scripts/72-reverb-audio-no-input-watch.rules` (install to `/etc/udev/rules.d/` +
-   `udevadm control --reload-rules`) strips the `ID_INPUT_KEY` tag udev's `input_id` puts on that
-   interface. Installed but not verified live on a real reconnection cycle.
+**Cause:** the headset's USB2 branch (hub `04b4:6506`, audio `0bda:4c15`, companion `03f0:0580`) drops and
+re-enumerates. The USB3 branch (cameras) is a separate link and is not affected. The fault is in the link, not in
+Linux: Windows shows it too (`docs/60-windows-usb-storm-control.md`). Which element is at fault (cable, connector,
+hub silicon, headset-side USB2 PHY) is not known. Measured numbers: `docs/22-cable-connector-diagnosis.md`,
+["Sound cuts: measured numbers"](22-cable-connector-diagnosis.md#sound-cuts-measured-numbers).
 
-This may be specific to one unit's condition rather than the G2 model in general.
+In one evening of use the branch re-enumerated 3 to 29 times per 10 minutes.
 
-## Headset audio and the missing USB2 branch: it was the connector, not the audio
+**Levers:**
 
-> History: this was first filed as an incurable physical cable fault (false), then as a USB-port
-> problem (partly), and finally traced to the **VISOR-END CONNECTOR**. The signature
-> (`Cannot enable. Maybe the USB cable is bad?` + `error -71`, SuperSpeed OK / USB2 branch dead)
-> came back **port-independent** (identical on three USB controllers across two machines), after
-> the DP lanes and panel power had already died *with USB still healthy*. A "the cable died, buy a
-> rev2A" verdict was issued, and then **reseating the detachable connector where the cable enters
-> the visor (behind the magnetic face gasket) fixed every symptom at once**: USB2 branch, panel
-> power, DP hotplug, 90 Hz. That single connector carries all four conductor groups, so one
-> marginal contact mimics several independent faults; earlier "port or orientation fixed it" results
-> most likely worked by mechanically disturbing that same connector. Full anatomy and the
-> piece-by-piece ladder: `docs/22-cable-connector-diagnosis.md`. **If these symptoms appear: reseat
-> the visor-end connector FIRST, ports second.**
+1. Replug at the computer end: same port, same side, 10 s unplugged (worked 6 of 6 times).
+2. Use wired headphones on the computer.
+3. Run [`container-test/headset-audio.sh`](../container-test/headset-audio.sh): it keeps a virtual output for the
+   game and reconnects it to the headset's audio each time the device returns. It shortens the cut, it does not
+   remove it: the USB itself still takes 2-3 s to come back. It needs `pactl` and `module-alsa-sink`; this published
+   script has not been run with the headset.
+
+**Popup only, no headset sound wanted:** two files hide the device.
+
+- `scripts/wireplumber/51-disable-reverb-headset-audio.conf` (install to `~/.config/wireplumber/wireplumber.conf.d/`,
+  then `systemctl --user restart wireplumber`; `bootstrap-lab.sh deps` installs it) sets `device.disabled` on
+  `0bda:4c15`. **Delete it to use the headset's audio.**
+- `scripts/72-reverb-audio-no-input-watch.rules` (install to `/etc/udev/rules.d/`, then
+  `udevadm control --reload-rules`) stops `systemd-logind` watching the device's media-button interface on every
+  reconnection. Not verified on a real reconnection cycle.
+
+## The headset drops off USB while running
+
+**Symptom:** the view flies away (more than 1 km in 80 s was logged), often just after the panel powers up.
+
+**Cause:** the whole headset can re-enumerate. The driver's handle to the sensors is dead afterwards, and the head coasts on
+its last velocity.
+
+**Fix:** patch 0160, in [`controllers-6dof`](../patches/monado/README.md#0157-0160-recentre-velocities-usb-drops) (not in
+the default build), opens the sensors again. Tried with a 2 s cut made on purpose, nobody wearing: the head came back in
+place. **The tracking cameras do not come back** after such a cut: restart `monado-service`.
+
+## The USB2 branch is missing: check the visor-end connector first
+
+The detachable connector where the cable enters the visor (behind the magnetic face gasket) carries all four
+conductor groups (DisplayPort, USB3, USB2, power), so one marginal contact there looks like several independent
+faults. **Reseat it first, try ports second.** Anatomy and the step-by-step ladder:
+`docs/22-cable-connector-diagnosis.md`.
 
 The G2 cable carries a SuperSpeed branch and a USB 2.0 branch through the same port. On a bad seat
 the SuperSpeed branch enumerates and **the USB 2.0 branch never trains the link**:
@@ -119,8 +133,8 @@ HP/Reverb/WMR string anywhere**, so checks grepping for `hp|reverb|wmr` report "
 even when it is present. Sink `alsa_output.usb-Generic_USB_Audio-00.analog-stereo` + its source (the
 microphone). The device misreports its volume range (`Unlikely big volume range (=800)`, PCM at
 `-25600`) and PipeWire defers to that broken scale, so **a mid-range percentage can be inaudible:
-always test at 100%**. The audio device that "appears, mutes and disappears" on Windows is the same
-fault, not an operating-system problem.
+always test at 100%**, so that a low level is not mistaken for a dead device. 85 % also works. The audio device that
+"appears, mutes and disappears" on Windows is the same fault ("Headset sound cuts out", above).
 
 ## USB2 hub drops under load: it's NOT the PSU
 
@@ -131,8 +145,8 @@ That looked like a brownout ("replace the DC power supply"), and the conclusion 
 on **Windows 11 the same headset and power supply ran for hours at 90 Hz** (more draw than our
 60 Hz) without a drop, and killing Monado after a drop makes the companion **come back on its own
 after ~5 seconds**; an electrical problem is not fixed by killing a process. **Do not buy a power
-supply.** The follow-up below traced a large part of the user-visible damage to our own driver's
-reconnect path; the drop itself is the marginal connector (`docs/22`).
+supply.** The drop itself is the link ("Headset sound cuts out", above); a large part of the other
+user-visible damage was our own driver's reconnect path (below).
 
 ## The wearer gets relocated on every companion drop (RESOLVED, patches 0093/0094)
 
@@ -200,6 +214,15 @@ SIGKILL", log ending after `COMP_DESTROY`). Same teardown-ordering family; if it
 `gdb -p` / `thread apply all bt` before the 10 s escalation. Some of the "anchor age spikes to
 seconds, controller flies away" findings in `docs/23` may in part have been this crash happening in
 the background.
+
+## Traps when judging a session
+
+- **`Delivered frame X ms late` is not a lost frame.** It compares with the pacer's estimate. Count repeated app frames
+  ([32](32-measurement-toolkit.md#late-frames-are-not-lost-frames)).
+- **A render scale set for one heavy title stays for the next one.** `XRT_COMPOSITOR_SCALE_PERCENTAGE=85` was not needed by
+  a lighter game, which ran at 85-93 fps at 100 %.
+- **A game that cannot be advanced may be reading a zero.** Before patch 0158 the controllers' linear velocity was always
+  zero and flagged valid, so SUPERHOT VR never registered a punch.
 
 ## Basalt SLAM diverges (6DoF head tracking)
 

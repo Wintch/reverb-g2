@@ -158,7 +158,7 @@ the unplug/replug, never a switch. See "Do NOT" below for why a switch isn't the
 | No logo at cold boot, but USB is a healthy 5/5 and nothing was touched | **Not a fault** — the G2 never raises DP hotplug at cold power-on on any OS; needs the WMR activation HID sequence first | Run `./scripts/panel.py activate` before concluding the panel is dead | "The power rail, and why \"dead power rail\" was wrong" |
 | Image glued to the face, video/audio otherwise perfect | A USB hiccup killed Monado's `wmr_run_thread` (IMU reader); Monado never restarts it | Restart the session; confirm with `grep "Exiting reading thread"` | "The tracking freeze" |
 | "Logo on, panel off" appearing **mid-session** after any physical reconnect | Monado's compositor is still holding a DRM lease invalidated by the reconnect — HID activation succeeds but nothing is scanned out | Full session restart (kill `monado-service` + fresh launch), not just `panel.py activate` | "Reseating mid-session (2026-08-10)" |
-| Audio cutting in/out, worse the more concurrent load (video+audio > video alone > idle) | Same marginal visor contact; PipeWire recreates the ALSA sink on every USB2 cycle | Same as the marginal-contact fixes above; no audio-specific fix needed | "Load correlates with disconnect frequency" |
+| Sound cutting in and out | The USB2 branch re-enumerates; which element of the link is at fault is not known | Levers in `docs/06`, "Headset sound cuts out" | "Sound cuts: measured numbers" |
 | `reqCmd 23` (`hololens_handle_debug`) and/or `non-desktop: 0` on the headset's RandR connector, correlating with heavy service-restart cycling | USB-C-to-USB-A adapter fault (validated single-session, 2026-08-11) — **a different physical part than the visor-end contact above** | Swap the USB-C-to-USB-A adapter, not a visor-end reseat | "The USB-C-to-USB-A adapter fault class" |
 | Windows: SteamVR "Headset not detected (**108**)", but the headset's audio device and companion do show up in Windows | Same seat lottery seen from Windows: the SuperSpeed branch never enumerated, and WMR/Oasis requires it | Same ladder as the row below — aim for all 5 devices in Device Manager, not "the headset appears" | `docs/31`, "The error index" |
 | Windows: SteamVR "unexpected problem (**422**)", intermittent, unaffected by reseating | Not a cable fault at all — SteamVR started and the driver failed under it (safe-mode-disabled add-on, stale unlock after a GPU/Windows change, beta branch) | Re-enable the `oasis` add-on, re-run the unlock, leave the SteamVR beta | `docs/31`, "The error index" |
@@ -377,34 +377,44 @@ IPC socket existed, even if the compositor had failed to find a leasable connect
 requires the log to show a real video mode taken; on failure it kills the stale service and
 exits 1.
 
-## Load correlates with disconnect frequency, and audio shares the same marginal contact
+## Sound cuts: measured numbers
 
-The USB2 branch was caught mid-storm: cycling on its own every ~6-12 s with **nothing running**
-(66 reconnects of `usb 3-2`, hub `04b4:6506` + audio `0bda:4c15` + companion `03f0:0580`, in
-one 60-minute `journalctl -k` window). The `panel.py activate` fix still stands for the
-cold-boot dead-panel case, but the underlying contact is not calm.
+Symptom, cause and levers: [`docs/06`](06-known-issues.md#headset-sound-cuts-out), "Headset sound cuts out".
 
-- **Audio**: PipeWire creates/destroys the ALSA sink on every USB2 cycle, so a stream that
-  starts or is running mid-cycle can land in a disconnected window and produce nothing, with no
-  error anywhere. `./scripts/hmd-audio.sh {mute|unmute|status|set <pct>}` resolves the sink by
-  name via `wpctl` and survives the renumbering. Ruled out: an "off-ear speaker position"
-  theory — the G2 has no proximity sensor near the speakers, only one near the nose bridge
-  (`WMR_CONTROL_MSG_IPD_VALUE`) for wear detection.
-- **Crude load experiment**, one 60 s `journalctl`-counted window per condition (small sample,
-  monotonic): idle = 1 disconnect, standalone audio tone = 0, a Monado video session alone = 5,
-  video + simultaneous desktop audio = 8. More concurrent activity on the shared HID/USB2 channel
-  tracks with more disconnects, consistent with `docs/06`'s mechanism. (`hello_xr` has no
-  audio decode, so "video+audio" means a Monado session beside an unrelated desktop stream.)
-- **Windows agrees**: on this unit display and audio failures were historically anti-correlated
-  there too (panel not working → audio fine; panel active → audio cuts out): the same shared
-  marginal contact on a different OS and driver stack, i.e. a physical-layer property of this
-  unit, not a Monado bug.
-- **A concrete companion-channel failure**, caught with `WMR_LOG=debug`: Monado's
-  `control_read_packets()` logged `Error reading from companion (HMD control) device. Call to
-  os_hid_read returned -1` on every poll for a sustained ~35 s while `lsusb` still showed 5/5 —
-  the control endpoint alone was unreadable. Proximity/IPD sensor status is therefore untested
-  as working, not confirmed broken. A "calm" baseline on this unit is low single digits of
-  disconnects per 60 s idle; zero is not realistic.
+**USB2 branch during one afternoon of use** (hub `04b4:6506` with audio `0bda:4c15` and companion `03f0:0580`):
+
+| Quantity | Value |
+|---|---|
+| Drops | 292 |
+| Rate | almost none in the first hour, then 26-45 per 10 minutes |
+| Median time between drops | 12 s |
+| Audio device back after a drop | 2-3 s |
+
+The USB3 branch (cameras) is a separate link.
+
+**With a sound loop** that reconnects a virtual output to the headset's audio, sound returned 0.1-0.2 s after the device
+did (5 of 5). The 2-3 s of the USB itself remain. [`container-test/headset-audio.sh`](../container-test/headset-audio.sh)
+is the port of that loop and has not been run with the headset.
+
+**Volume:** the headset's sink works at 85 %.
+
+**Sink handling:** PipeWire destroys and recreates the ALSA sink on every USB2 cycle, so a stream that starts during
+a drop can produce nothing, with no error anywhere. `scripts/hmd-audio.sh {mute|unmute|status|set <pct>}` resolves the
+sink by name and survives the renumbering.
+
+**Load** (one 60 s window per condition, small sample): idle 1 disconnect, audio tone alone 0, a Monado video session
+alone 5, video plus desktop audio 8. The branch also cycles with nothing running (66 reconnects in one 60-minute
+window, every ~6-12 s at worst).
+
+**Windows agrees**: the same fault shows there, 3.47 drops/min
+([`docs/60`](60-windows-usb-storm-control.md)), so it is not a Monado or Linux-stack fault.
+
+### The companion channel can fail while enumeration looks complete
+
+Caught with `WMR_LOG=debug`: Monado's `control_read_packets()` logged `Error reading from companion (HMD control)
+device. Call to os_hid_read returned -1` on every poll for a sustained ~35 s while `lsusb` still showed 5/5: the
+control endpoint alone was unreadable. Proximity/IPD sensor status is therefore untested as working, not confirmed
+broken. A "calm" baseline on this unit is low single digits of disconnects per 60 s idle; zero is not realistic.
 
 ## Reseating mid-session (2026-08-10) -- `panel.py activate` alone isn't enough once Monado already has a lease
 

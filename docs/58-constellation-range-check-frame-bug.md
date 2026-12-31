@@ -186,9 +186,8 @@ The layer that should catch it is the yaw prior, and it is **provably inert**: `
 logged **zero** rejections across the whole session while 3900 solve-yaw corrections ran with
 errors up to 22.8°.
 
-> **ANSWERED (T224, patch 0086's first hardware run).** (Patches 0084/0085 are in
-> `patches/monado/unapplied/` and not built; 0086 was a lab-only instrumentation patch that
-> was not exported, its instrument ideas live on in 0088/0107.) Two candidate explanations existed and
+> **ANSWERED (T224, patch 0086's first hardware run).** (Patches 0084/0085/0086 are in
+> `patches/monado/controllers-6dof/`, not in the applied series.) Two candidate explanations existed and
 > they had opposite consequences. The instrument settled it:
 >
 > - **The lock is NOT the blocker.** It forms under motion, on **both** hands, worn:
@@ -205,6 +204,7 @@ errors up to 22.8°.
 > already named. Also worth knowing, found while adding the instrument: `solve_yaw_locked` is
 > **monotonic** — set once a gate-accepted sample lands within 15° of the fusion heading, and
 > never cleared by any code path. "Locked" means *has ever converged*, not *is converged now*.
+> Patch 0146 changes this: 8 agreeing frames to trust a heading, and a wrong one is replaced.
 
 ## Lesson, generalised
 

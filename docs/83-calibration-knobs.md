@@ -1,50 +1,62 @@
 # 83 — Calibration/tuning knob catalog, and the brightness knob root cause
 
-Survey of every runtime knob in the Linux VR stack (Monado + xrizer + the WMR/G2 driver +
-our launchers): what each one does, its default, and whether this stack sets it. Part 2 is a
-read-only root-cause dig on the brightness knob, which was wired end-to-end but looked like it
-had no visible effect. A short generic GPU power-cap method note closes the doc.
+**Purpose:** catalog of the runtime options and their defaults. **For:** anyone changing a setting. **Status:** options
+and defaults as of 2026-12-30.
 
-Scope: Monado exposes **173** `DEBUG_GET_ONCE_*` env options in total (count on the current checkout)
-(`grep -rn DEBUG_GET_ONCE ~/vr/monado/src | grep -cE "_(BOOL|NUM|OPTION|FLOAT|STRING)_OPTION"`).
-Most are Android/D3D12/other-headset/other-platform infrastructure with no relevance to a
-G2-on-Linux-NVIDIA setup. The tables cover every option in the WMR driver, the SLAM and
-constellation trackers, the compositor/pacing layer, and xrizer's own env vars. Pure
-build/debug/platform toggles (`XRT_COMPOSITOR_FORCE_XCB`, Android extensions, D3D12 barriers) are
-omitted.
+What calibration exists, what is applied, how to adjust it and what is missing is in
+[docs/47](47-calibration-onboarding.md). The settings for 6DoF controllers are in
+[docs/03](03-controllers.md#set-it-up).
+
+The tables cover the WMR driver, the SLAM and constellation trackers, the compositor and pacing layer, and xrizer. Pure
+build, debug and platform toggles are omitted. Part 2 is a root-cause trace of the brightness option; Part 3 is a GPU
+power-cap method.
 
 ## 1. Monado — WMR/G2 driver knobs
 
-Note: the knobs from patches 0066/0067/0076/0077/0084 (`WMR_CONTROLLER_SOLVE_YAW_CORRECT`,
-`WMR_CONSTELLATION_YAW_PRIOR_DEG`, the tracker gravity gate, `WMR_CONSTELLATION_SEED_PRIOR`) exist
-only on the lab branch (`patches/monado/unapplied/`) and are not in the shipped build.
+Options marked (6DoF series) need `patches/monado/controllers-6dof/` and are not in the applied series. So do
+`WMR_CONTROLLER_SOLVE_YAW_CORRECT`, `WMR_CONSTELLATION_YAW_PRIOR_DEG`, the tracker gravity gate and
+`WMR_CONSTELLATION_SEED_PRIOR`.
 
-| Var | File:line | Default | Purpose | Used by this stack? / notes |
+| Var | File | Default | Purpose | Used by this stack? / notes |
 |---|---|---|---|---|
-| `WMR_SLAM` | wmr_hmd.c:78 | true | 6DoF head tracking on/off | Yes, `jack-in-wayland.sh` sets it per mode argument |
-| `WMR_CAMERAS` | wmr_hmd.c:83 | true | Tracking camera stream on/off | Yes, `ctrl` mode uses cameras without SLAM |
-| `WMR_DISPLAY_INIT_SLEEP_SECONDS` | wmr_hmd.c:86 | 4 | Wait before Monado looks for the panel after activation | Forced to 2 (load-bearing) |
-| `WMR_HANDTRACKING` | wmr_hmd.c:89 | true | Camera-based hand tracking | No; untested on G2 |
-| `WMR_CONSTELLATION_CONTROLLERS` | wmr_hmd.c:94, wmr_camera.c:42 | false | Optical (blob) controller tracking | Yes, per title in `TITLE_PROFILES`; real tradeoff (CPU/latency vs. hand accuracy) |
-| `WMR_LEFT_DISPLAY_VIEW_Y_OFFSET` / `WMR_RIGHT_DISPLAY_VIEW_Y_OFFSET` | wmr_hmd.c:102-103 | 0 | Per-eye vertical render shift | No; a lever if a panel/lens vertical misalignment is ever found |
-| `WMR_HMD_GYRO_MOUNT_FIX` | wmr_hmd.c:111 | false | Corrects a physical gyro-mount rotation error | No; only for a mis-mounted IMU |
-| `WMR_USER_PRESENCE` | wmr_hmd.c:120 | false (opt-in) | Emit `XR_EXT_user_presence` from the nose-bridge proximity sensor | Opt-in; see docs/103 for the presence work |
-| `WMR_USER_PRESENCE_DON_MS` / `_DOFF_MS` | wmr_hmd.c:126-127 | 250 / 1000 | Debounce for don/doff detection | Only matters with `WMR_USER_PRESENCE` |
-| `WMR_MAX_SLAM_CAMS` | wmr_config.c:37 | compile default (2) | Cap cameras fed to SLAM | No |
-| `WMR_AUTOEXPOSURE` | wmr_camera.c:36 | true | Camera auto-exposure | No |
-| `WMR_UNIFY_EXPGAIN` | wmr_camera.c:39 | false | Force same exposure/gain on all cameras | No |
-| `WMR_CONTROLLER_CAM_EXPOSURE_US` / `WMR_CONTROLLER_CAM_GAIN` | wmr_camera.c:97-98 | driver default | Camera exposure/gain specifically for controller-blob tracking | No; candidate if constellation tracking is flaky in bright rooms |
-| `WMR_STICK_DEADZONE` | wmr_controller_base.c:113 | 0.0 | Analog stick deadzone | Yes, jack-in default 0.15; a per-game "feel" knob |
-| `WMR_STICK_AUTOCENTER` | wmr_controller_base.c:118 | false | Auto-center a drifting stick instead of masking with deadzone | No; the deadzone is a mask, this is the real fix |
-| `WMR_CONTROLLER_KEEPALIVE_S` | wmr_controller_base.c:137 | 0 (off) | Periodic controller keepalive interval | No; candidate if BT idle-timeout issues resurface |
-| `WMR_CONTROLLER_HAPTICS` | wmr_controller_base.c:176 | false | Enable controller rumble | No |
-| `WMR_CONTROLLER_ORIENT_FIX` / `WMR_CONTROLLER_FULL_CAL_LEFT`/`RIGHT` / `WMR_CONTROLLER_RIGHT_ROLL_180` / `WMR_CONTROLLER_LEFT_YAW_MINUS90` | wmr_controller_base.c:50-57,63 | false | Manual controller orientation-calibration overrides | No; reverse-engineering/bring-up only |
-| `WMR_CONTROLLER_LEFT_YAW_GYRO_INVERT` / `WMR_CONTROLLER_LEFT_GYRO_FIT` | wmr_controller_hp.c:38,59 | false | HP-controller-specific gyro sign/fit fixes | No |
-| `WMR_CONSTELLATION_GRAVITY_GATE_DEG` | wmr_controller_base.c:68 | 14.0 | Reject constellation solves whose implied gravity is off by more than this | No (only the tracker variant is set); accuracy/robustness tradeoff |
-| `WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG` | wmr_controller_base.c:80 | driver default | Same gate, tracker-side | Yes, jack-in sets 30 for 6dof-controllers |
-| `WMR_CONSTELLATION_MAX_RANGE_M` | wmr_controller_base.c:73 | 1000.0 | Max plausible controller distance for a solve | No |
-| `WMR_CONTROLLER_SOLVE_YAW_CORRECT` | wmr_controller_base.c:92 | 0.0 | Nudges IMU heading toward the constellation solve | Yes, jack-in default 0.05 |
-| `WMR_CONSTELLATION_YAW_PRIOR_DEG` | wmr_controller_base.c:110 | 0.0 | Second, independent yaw-reject gate | Yes, jack-in default 60 |
+| `WMR_SLAM` | wmr_hmd.c | true | 6DoF head tracking on/off | Yes, `jack-in-wayland.sh` sets it per mode argument |
+| `WMR_CAMERAS` | wmr_hmd.c | true | Tracking camera stream on/off | Yes, `ctrl` mode uses cameras without SLAM |
+| `WMR_DISPLAY_INIT_SLEEP_SECONDS` | wmr_hmd.c | 4 | Wait before Monado looks for the panel after activation | Forced to 2 (load-bearing) |
+| `WMR_HANDTRACKING` | wmr_hmd.c | true | Camera-based hand tracking | No; untested on G2 |
+| `WMR_CONSTELLATION_CONTROLLERS` | wmr_hmd.c, wmr_camera.c | false | Optical (blob) controller tracking | Yes, per title in `TITLE_PROFILES`; real tradeoff (CPU/latency vs. hand accuracy) |
+| `WMR_LEFT_DISPLAY_VIEW_Y_OFFSET` / `WMR_RIGHT_DISPLAY_VIEW_Y_OFFSET` | wmr_hmd.c | 0 | Per-eye vertical render shift | No; a lever if a panel/lens vertical misalignment is ever found |
+| `WMR_HMD_GYRO_MOUNT_FIX` | wmr_hmd.c | false | Corrects a physical gyro-mount rotation error | No; only for a mis-mounted IMU |
+| `WMR_USER_PRESENCE` | wmr_hmd.c | false (opt-in) | Emit `XR_EXT_user_presence` from the nose-bridge proximity sensor | Opt-in; see docs/103 for the presence work |
+| `WMR_USER_PRESENCE_DON_MS` / `_DOFF_MS` | wmr_hmd.c | 250 / 1000 | Debounce for don/doff detection | Only matters with `WMR_USER_PRESENCE` |
+| `WMR_MAX_SLAM_CAMS` | wmr_config.c | compile default (2) | Cap cameras fed to SLAM | No |
+| `WMR_AUTOEXPOSURE` | wmr_camera.c | true | Camera auto-exposure | No |
+| `WMR_UNIFY_EXPGAIN` | wmr_camera.c | false | Force same exposure/gain on all cameras | No |
+| `WMR_CONTROLLER_CAM_EXPOSURE_US` / `WMR_CONTROLLER_CAM_GAIN` | wmr_camera.c | driver default | Camera exposure/gain specifically for controller-blob tracking | 6DoF controllers: exposure 2000 us; 4000 us and more lose the hand in a lit room (docs/03) |
+| `WMR_STICK_DEADZONE` | wmr_controller_base.c | 0.0 | Analog stick deadzone | Yes, jack-in default 0.15; a per-game "feel" knob |
+| `WMR_STICK_AUTOCENTER` | wmr_controller_base.c | false | Auto-center a drifting stick instead of masking with deadzone | (6DoF series) No; [docs/47 P5](47-calibration-onboarding.md#p5-sticks) |
+| `WMR_CONTROLLER_KEEPALIVE_S` | wmr_controller_base.c | 0 (off) | Periodic controller keepalive interval | No; candidate if BT idle-timeout issues resurface |
+| `WMR_CONTROLLER_HAPTICS` | wmr_controller_base.c | false | Enable controller rumble | (6DoF series) No |
+| `WMR_CONTROLLER_FULL_CAL_LEFT`/`RIGHT` / `WMR_CONTROLLER_RIGHT_ROLL_180` / `WMR_CONTROLLER_LEFT_YAW_MINUS90` | wmr_controller_base.c | false | Manual controller orientation-calibration overrides | (6DoF series) No; reverse-engineering/bring-up only |
+| `WMR_CONTROLLER_LEFT_YAW_GYRO_INVERT` / `WMR_CONTROLLER_LEFT_GYRO_FIT` | wmr_controller_hp.c | false | HP-controller-specific gyro sign/fit fixes | No |
+| `WMR_CONSTELLATION_GRAVITY_GATE_DEG` | wmr_controller_base.c | 14.0 | Reject constellation solves whose implied gravity is off by more than this | (6DoF series) No (only the tracker variant is set); accuracy/robustness tradeoff |
+| `WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG` | wmr_controller_base.c | driver default | Same gate, tracker-side | Yes, jack-in sets 30 for 6dof-controllers |
+| `WMR_CONSTELLATION_MAX_RANGE_M` | wmr_controller_base.c | 1000.0 | Max plausible controller distance for a solve | (6DoF series) No |
+| `WMR_CONTROLLER_SOLVE_YAW_CORRECT` | wmr_controller_base.c | 0.0 | Nudges IMU heading toward the constellation solve | Yes, jack-in default 0.05 |
+| `WMR_CONSTELLATION_YAW_PRIOR_DEG` | wmr_controller_base.c | 0.0 | Second, independent yaw-reject gate | Yes, jack-in default 60 |
+| `WMR_CONTROLLER_GRAVITY_PULL` | wmr_controller_base.c | 0 (off) | Gain of the tilt correction applied while the controller moves | (6DoF series) 1 in the 6DoF controller settings |
+| `WMR_CONTROLLER_CALIBRATION_LOG` | wmr_controller_base.c | false | Log the controller's IMU and output orientation | (6DoF series) measurement only |
+| `WMR_CONTROLLER_LED_INTENSITY` (+ `_LEFT` / `_RIGHT`) | wmr_controller_base.c | 0 (leave the power-on level) | LED pulse level, inverse: higher is dimmer | (6DoF series) leave unset |
+| `WMR_CAM_TS_MID_EXPOSURE` | wmr_camera.c | false | Stamp camera frames at mid-exposure | Yes in the 6DoF controller settings; `jack-in-wayland.sh` does not set it |
+
+## 1b. View, origin and calibration tools
+
+| Var | Where | Default | Purpose |
+|---|---|---|---|
+| `OXR_DEBUG_IPD_MM` | oxr_session.c (game's environment) | 63 | Eye distance used for rendering, whole mm |
+| `XRT_TRACKING_ORIGIN_OFFSET_X` / `_Y` / `_Z` | target_builder_helpers.c (`monado-service`) | 0 | Moves the tracking origins; `_Y` sets the floor |
+| `VR_EYE_HEIGHT_M`, `VR_POSTURE`, `VR_PROFILE` | `jack-in-wayland.sh` | 1.6, standing, `~/vr/vr-profile.conf` | Height the launcher turns into `XRT_TRACKING_ORIGIN_OFFSET_Y` |
+| `VIT_DUMP_CALIB` | Basalt patch 0013 | off | Dump the live camera and IMU calibration |
+| `VIT_CAM_TIME_OFFSET_NS` | Basalt patch 0017 | 0 | Shift the camera timestamps |
 
 ## 2. Monado — constellation tracker (`t_constellation_tracker.cpp`)
 
@@ -84,32 +96,37 @@ only on the lab branch (`patches/monado/unapplied/`) and are not in the shipped 
 
 ## 4. Monado — compositor/pacing
 
-| Var | File:line | Default | Purpose | Used? / notes |
+| Var | File | Default | Purpose | Used? / notes |
 |---|---|---|---|---|
-| `XRT_COMPOSITOR_DESIRED_MODE` | comp_settings.c:32 | -1 (auto) | DP mode index (resolution/refresh), scanout timing ONLY | Yes; cosmetic, proven not to change render cost (docs/23) |
-| `XRT_COMPOSITOR_SCALE_PERCENTAGE` | comp_settings.c:34 | **140** | Base supersampling %, sets the actual render-target size (the real fill-rate lever) | Yes, per-title profiles (Aircar sets 100). **The** fps/sharpness lever |
-| `OXR_VIEWPORT_SCALE_PERCENTAGE` | oxr_system.c:36 | 100 (max 200) | A **second, independent** scale layered on top of the compositor's recommended size | No; finer per-title dial that leaves the base compositor config alone |
-| `XRT_COMPOSITOR_DEFAULT_FRAMERATE` | comp_settings.c:37 | 60 | Fallback framerate when the target can't report one | No |
-| `XRT_COMPOSITOR_COMPUTE` | comp_settings.c:38 | platform default | Graphics-pipeline vs. compute-pipeline layer renderer | No; never A/B'd on this NVIDIA rig |
-| `XRT_COMPOSITOR_FORCE_NVIDIA_DISPLAY` | comp_settings.c:26 | NULL | Vendor-string match to pick the direct-mode target | Yes, hardcoded `"HP Inc."` |
+| `XRT_COMPOSITOR_DESIRED_MODE` | comp_settings.c | -1 (auto) | DP mode index (resolution/refresh), scanout timing ONLY | Yes; cosmetic, proven not to change render cost (docs/23) |
+| `XRT_COMPOSITOR_SCALE_PERCENTAGE` | comp_settings.c | **140** | Base supersampling %, sets the actual render-target size (the real fill-rate lever) | Yes, per-title profiles (Aircar sets 100). **The** fps/sharpness lever |
+| `OXR_VIEWPORT_SCALE_PERCENTAGE` | oxr_system.c | 100 (max 200) | A **second, independent** scale layered on top of the compositor's recommended size | No; finer per-title dial that leaves the base compositor config alone |
+| `XRT_COMPOSITOR_DEFAULT_FRAMERATE` | comp_settings.c | 60 | Fallback framerate when the target can't report one | No |
+| `XRT_COMPOSITOR_COMPUTE` | comp_settings.c | platform default | Graphics-pipeline vs. compute-pipeline layer renderer | No; never A/B'd on this NVIDIA rig |
+| `XRT_COMPOSITOR_FORCE_NVIDIA_DISPLAY` | comp_settings.c | NULL | Vendor-string match to pick the direct-mode target | Yes, hardcoded `"HP Inc."` |
 | `XRT_COMPOSITOR_LOG` | n/a | warn | Log verbosity | Yes, `=debug`; **load-bearing for direct mode** per jack-in-wayland.sh, not just verbosity |
-| `U_PACING_APP_USE_MIN_FRAME_PERIOD` | u_pacing_app.c:27 | false | The **45/30 fps-ceiling fix**: forces the min frame period the app pacer will honor | Yes, launcher default true; the single most important pacing fix |
-| `U_PACING_APP_PIPELINED` | u_pacing_app.c:35 | false | Pipeline app frame submission | Yes |
+| `U_PACING_APP_USE_MIN_FRAME_PERIOD` | u_pacing_app.c | false | The **45/30 fps-ceiling fix**: forces the min frame period the app pacer will honor | Yes, launcher default true; the single most important pacing fix |
+| `U_PACING_APP_PIPELINED` | u_pacing_app.c | false | Pipeline app frame submission | Yes |
 | `U_PACING_APP_MIN_TIME_MS` / `_MIN_MARGIN_MS` | n/a | 1.0 / 2.0 | Pacer safety margins | No |
 | `U_PACING_APP_IMMEDIATE_WAIT_FRAME_RETURN` (+ `_BELOW_REFRESH`) | n/a | false | Return `xrWaitFrame` immediately instead of pacing | No |
 | `U_PACING_APP_ALIGN_PREDICTED_DISPLAY_TIME_TO_APP_PERIOD` | n/a | false | Align predicted display time to the app's own period | No |
 | `U_PACING_APP_LOG` / `U_PACING_COMPOSITOR_LOG` | n/a | warn | Pacer log level | Yes, `=info`/`=debug` in tracing mode; **required** for "Delivered frame" lines to exist at all (otherwise fps reads 0 while rendering) |
+| `XRT_METRICS_FILE`, `XRT_METRICS_EARLY_FLUSH` | n/a | unset, false | Per-frame metrics file, readable live with early flush; `scripts/parse-metrics.py` counts repeated app frames from it | To count lost frames (docs/32) |
+| `XRT_RECENTER_HEAD_HEIGHT` | space overseer (patch 0156, `controllers-6dof`) | 0 (off) | Eye height in metres: a recentre (`monado-ctl -c`) also sets the floor (docs/23) | Yes, per wearer |
 | `U_PACING_LIVE_STATS` | n/a | false | Per-frame pacing stats | Yes, tracing mode |
 | `U_PACING_COMP_*` (offset/margin/time-fraction) | n/a | driver defaults | Compositor-side pacing tuning | No; no evidence they matter |
 
 ## 5. xrizer knobs
 
-| Var/mechanism | File:line | Default | Purpose | Used? / notes |
+| Var/mechanism | File | Default | Purpose | Used? / notes |
 |---|---|---|---|---|
-| `XRIZER_BRIGHTNESS_FILE` | compositor.rs:1670 | `$HOME/vr/logs/xrizer-brightness` | Path to the polled brightness-gain file | Yes. Works, but **must stay at 1.0: any other value visibly dithers, see docs/112 §3** |
-| `XRIZER_RECENTER_HOLD_SECS` | input/legacy.rs:439 | 3.0 s | Hold-menu-button global recenter duration | No; crate default everywhere |
-| `XRIZER_TRACKER_SERIALS` | input/devices.rs:422 | none | Semicolon-list of extra generic-tracker serials to expose to the game | No |
-| `XRIZER_CUSTOM_BINDINGS_DIR` | input/action_manifest.rs:281 | none | Override the default action-binding search directory | No |
+| `XRIZER_BRIGHTNESS_FILE` | compositor.rs | `$HOME/vr/logs/xrizer-brightness` | Path to the polled brightness-gain file | Yes. Works, but **must stay at 1.0: any other value visibly dithers, see docs/112 §3** |
+| `XRIZER_RECENTER_HOLD_SECS` | input/legacy.rs | 3.0 s | Hold-menu-button global recenter duration | No; crate default everywhere |
+| `XRIZER_HAND_TILT_FILE` | input/hand_tilt.rs | unset | Live hand pitch per app id (patch 0018) | Per title |
+| `XRIZER_RECENTER_FILE` | openxr_data.rs | `$HOME/vr/logs/xrizer-recenter` | Touch to recentre (patch 0008) | Yes |
+| `XRIZER_RECENTER_ON_DON_FILE` | openxr_data.rs | `$HOME/vr/logs/xrizer-recenter-on-don` | Flag file: recentre when the headset is put on (patch 0009) | Opt-in |
+| `XRIZER_TRACKER_SERIALS` | input/devices.rs | none | Semicolon-list of extra generic-tracker serials to expose to the game | No |
+| `XRIZER_CUSTOM_BINDINGS_DIR` | input/action_manifest.rs | none | Override the default action-binding search directory | No |
 | `static-openxr` (Cargo feature, `Cargo.toml:16`) | build-time | off | Statically link the OpenXR loader into `libxrizer.so` | Yes, for Proton robustness |
 | `IVRSettings` (`settings.rs`) | n/a | n/a | OpenVR settings API | **Full stub**, every read returns 0/false: in-game quality dropdowns that go through `IVRSettings` are inert under xrizer (docs/23) |
 | Recenter hold (menu button, 3 s) | input/legacy.rs | on | Global play-space recenter | Yes |
@@ -117,14 +134,13 @@ only on the lab branch (`patches/monado/unapplied/`) and are not in the shipped 
 
 ## 6. Fixed / physical, NOT host-settable
 
-- **IPD**: mechanical slider on the headset. The host only *reads* it (as telemetry, for the
-  correct eye separation) via the `WMR_CONTROL_MSG_IPD_VALUE` protocol message
-  (`wmr_hmd.c:626,645,861,999`); there is no write path, on Linux or Windows.
+- **IPD**: mechanical slider on the headset; the host cannot set it. The driver reads it (`WMR_CONTROL_MSG_IPD_VALUE`)
+  but does not use it for rendering, which takes `OXR_DEBUG_IPD_MM`.
 - **Panel backlight brightness**: no HID command exists to set it, confirmed even on Windows
   (`compositor.rs:1659`'s own comment, cross-checked against the RE work in `docs/09`/`docs/12`).
   `XRIZER_BRIGHTNESS_FILE` is a **software post-process** (multiplies the rendered pixels before
   scanout), not backlight control.
-- **FOV**: Monado exposes no FOV crop (checked across all 173 debug options). Fixed by the panel's
+- **FOV**: Monado exposes no FOV crop (none among the debug options). Fixed by the panel's
   physical geometry and the baked lens-distortion mesh.
 - **Refresh-rate ceiling (90 Hz)**: panel hardware limit; see docs/19.
 

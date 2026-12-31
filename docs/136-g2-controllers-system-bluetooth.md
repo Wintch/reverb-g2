@@ -1,5 +1,11 @@
 # 136 — G2 motion controllers on the host's Bluetooth adapter (2026-10-03, updated 2026-12-30)
 
+Purpose: how to run the controllers on a host adapter. For: users and driver work. State: works; 6DoF settings and reach
+are in [docs/03](03-controllers.md).
+
+**Put the adapter on a USB extension near the player.** In a rear port of the computer, reports were lost for up to 1.9 s
+at playing distance; on the extension there was no hole over 0.06 s while playing. RSSI does not predict it.
+
 Answers rpavlik's comment on !2967 (note 3667686): the G2 controllers do not have to use the
 headset's radio. Re-paired to a TP-Link UB500 Plus (RTL8761B, plain `btusb` + `rtl8761bu_fw.bin`),
 `wmr_bt_controller.c` works on real G2 hardware. Reply posted as note 3693637 (thread
@@ -24,15 +30,16 @@ Controller BD addresses are deliberately not in this repo; the scripts read them
 ## BlueZ in its own container (2026-12-30)
 
 Test host: RTX 3060 Ti at a 200 W limit, NVIDIA 595.112.13 with patch 0004, X11; Monado 735e29e4e + 76 patches + 3 controller
-commits not yet published; Basalt 805c978; xrizer with our 17 patches; Proton Experimental 11.0.
+commits (now in `patches/monado/controllers-6dof/`); Basalt 805c978; xrizer with our 17 patches; Proton Experimental 11.0.
 
 - The adapter is a TP-Link UB500 Plus and its BlueZ runs in a container of its own: host network, only `NET_ADMIN` and
-  `NET_BIND_SERVICE`, `no-new-privileges`, `/dev/uhid`, no host D-Bus. The definition of that container is not in this repo.
+  `NET_BIND_SERVICE`, `no-new-privileges`, `/dev/uhid`, no host D-Bus. Its definition is in [`container-test/bluetooth/`](../container-test/README.md#bluetooth-container); that published version
+  has not been run with the headset.
 - Both controllers paired at the first try. All buttons, triggers, grips and sticks were confirmed on both, and Monado gave them
   the left and right roles.
 - On the Bluetooth side, the Monado container gets only the controllers' own hidraw nodes (`045e:066a`), opened by a udev rule
   (`CONTROLLERS=1` in `container-test/host.sh`).
-- Used in two games, worn, with 3DoF hands: rotation is tracked, position is estimated. A later run had both hands in 6DoF (`docs/125` §10).
+- Used in two games, worn, with 3DoF hands: rotation is tracked, position is estimated. Both hands in 6DoF: `docs/03`.
   - Aircar: a first run without the settings `scripts/jack-in-wayland.sh` sets had stick drift and strong redraw. With dead zone 0.15, the app
     pacer settings, 100 % scale and the title's prediction settings, the wearer judged the controllers perfect, with a slight
     constant lag and redraw.
@@ -65,6 +72,7 @@ Same symptom family as bluez/bluez#689 (WMR controllers dropping after pairing, 
   replies anyway; Monado works despite the descriptor.
 - **BT-controller creation failure is fatal for the whole system.** `wmr_create_bt_controller`
   failing → `goto error` → the wmr builder falls back to the Simulated HMD (headset included).
+  Patch 0117 (`controllers-6dof/`) warns and continues without that controller instead; the applied series does not.
   Trigger: a bonded controller asleep when the service starts (fw read times out 250 ms × 3).
   `jack-in-wayland.sh` now guards against this (below).
 - **Report rate is the controller's, not the link's.** btmon of ACL RX showed an alternation
@@ -75,7 +83,7 @@ Same symptom family as bluez/bluez#689 (WMR controllers dropping after pairing, 
   active switch without trouble.
 - **RF:** the USB extension cost 7-16 dB of RSSI at 1 m (-18/-28 with it, -11/-12 direct in a
   USB 2.0 port). `hcitool rssi` is relative to the receiver's golden range (0 = ok, negative =
-  weak) and works without root. Headset USB3/camera traffic did not change the link.
+  weak) and works without root; it does not predict lost reports (see the top of this document). Headset USB3/camera traffic did not change the link.
 - **Haptics wire format is in the controller's own descriptor:** Output report **id 4**, Usage Page
   0x0E (Haptics): Manual Trigger (0x21) + Intensity (0x23), 8 bit each, logical range 0..100, so a
   hidraw write of `[04, trigger, intensity]`; Feature id 4 usage 0x28 is the waveform cutoff time.
@@ -99,18 +107,22 @@ Joys on the host adapter, Steam title via xrizer, worn.
 
 ## LED brightness over system BT (2026-10-03, patch 0112)
 
+**The level number is inverse: 60 is bright, 200 and more are dim.** Leave the power-on level; a worn test of 60 was worse
+([docs/03](03-controllers.md#tried-and-dropped)). In the table below, arm B and the left hand of arm C were therefore in the dim range (200
+and more).
+
 **The command never reached host-BT controllers.** `wmr_hmd.c` ticks the LED pulse train (and the
 keepalive) only for controllers in its own tunnelled table, so `WMR_CONTROLLER_LED_INTENSITY` was a silent
 no-op for everything created through `wmr_bt_controller.c`. Patch 0112 ticks it from the BT read loop
 (default behaviour unchanged: it does nothing unless the env option is set), adds
 `WMR_CONTROLLER_LED_INTENSITY_LEFT/_RIGHT`, and logs one INFO line per controller on the first command
 (`first LED pulse-train command sent (intensity N, 15 Hz): ok`). Patch 0112 (and 0078/0111, mentioned
-elsewhere in this document) are in `patches/monado/unapplied/`, not in the published build.
+elsewhere in this document) are in `patches/monado/controllers-6dof/`, not in the applied series.
 
 **Validated by eye over BT** (a phone camera shows the IR LEDs): report id 3,
 12 bytes, byte-identical to the Windows capture decode (`03 cc 21 03 00 00 00 00 00 00 80 2c` for intensity 200);
-brightness scales monotonically with the value (20 / 100 / 200 / 399). There is no "off" command: the controller
-keeps the last brightness it received until it sleeps or is power-cycled (intensity 1 dims it).
+brightness changes monotonically with the value (20 / 100 / 200 / 399). There is no "off" command: the controller
+keeps the last level it received until it is power-cycled.
 
 **Per-hand mapping from the Windows capture** (docs/re-windows/04-led-model.md): report 0x08 (= 3 + base 0x05, left) is driven
 ~1.3-1.4x longer than 0x10 (right), roughly 225 vs 165 in the 1..399 scale; the ratio varies 0.5-3.2x over time,
@@ -126,7 +138,7 @@ room; per distance 12 s to place + 25 s measured; joys confirmed awake by a hidr
 | C: 225 / 165 | 0, 11 | 0, 0 | 0, 0 |
 
 - The zero-from-75-cm pattern of docs/125 reproduces on system BT (perfect at 50 cm, zero from 75 cm, joys awake throughout); it was later shown not to be a distance effect (docs/126 §2).
-- **LED brightness does not move the cliff**, and at 50 cm more light did not help (only arm A is perfect for both hands).
+- **Changing the LED level did not move the cliff**, and at 50 cm only arm A (no command) is perfect for both hands.
 - Which hand locks in B and C swaps, which looks like the blob-ownership lottery of docs/126 (the first device to win a
   solve keeps the shared blob pool), not a brightness effect. "Tracked yes/no over 25 s" therefore cannot answer the
   brightness question; the next instrument would be blob count and size per distance
@@ -147,13 +159,14 @@ on 2026-10-03: joys off → aborts cleanly; joys shaken during the wait → full
 - `monado-cli probe` against a live `monado-service` segfaults (LIBUSB_ERROR_BUSY). `PROBER_LOG=trace`
   is the prober trace variable.
 - Controllers are now bonded to the host adapter, **not** the headset. Decision: they stay there.
-  Needs the adapter directly in a USB 2.0 port and the controllers awake before Monado starts.
+  Needs the controllers awake before Monado starts.
   Windows (same machine) would need its own pairing.
 
 ## Open
 
-Hotplug/standby recovery inside Monado: the published series does not recover from an HID drop mid-session. A commit not
-published yet does; on 2026-12-30 the right controller was switched off and on during a session and came back by itself.
+Hotplug/standby recovery inside Monado: the applied series does not recover from an HID drop mid-session. Patch 0119
+(`controllers-6dof/`) does: a controller switched off and on during a session came back by itself. Vibration over
+Bluetooth is opt-in there (`WMR_BT_HAPTICS=1`, patch 0120) and not validated on hardware.
 Haptics follow-up
-above (clean retest of how a vibration stops) and a patch against `wmr_controller_base_set_output`; a long soak.
+above (clean retest of how a vibration stops); a long soak.
 Oasis/Ignition with these controllers has since been done: docs/138.

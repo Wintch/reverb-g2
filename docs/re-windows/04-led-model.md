@@ -377,7 +377,7 @@ controller is already doing.
    LED command to a WMR controller — it only sends a fixed "status enable"
    and "IMU on" report at connect. Tested since: see `docs/126` §3 (lab patch 0108 enabled
    destroys constellation tracking; the default of 0 is load-bearing) and `docs/136` (0112,
-   unapplied).
+   in `patches/monado/controllers-6dof/`).
 2. **Exposure-synchronized blinking.** Windows' pulse-train mechanism is
    the natural place to line the blink window up with camera exposure
    (same shape as Monado's own `t_led_sync_refinement`, which exists in
@@ -428,5 +428,5 @@ built and proven on `pssense`. Porting that machinery to WMR — using the
 `CrystalKeySetLedPulseTrain` field layout above as the target report shape
 — is the concrete next step if constellation blob detection/tracking
 quality needs improving. Tested since: see `docs/126` §3 (patch 0108 enabled destroys
-constellation tracking; the default of 0 is load-bearing) and `docs/136` (0112, unapplied);
+constellation tracking; the default of 0 is load-bearing) and `docs/136` (0112, in `patches/monado/controllers-6dof/`);
 `docs/126` §9 lists the LED brightness path as not the next step.

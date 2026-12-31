@@ -64,7 +64,7 @@ explaining why it exists isn't useful, and the doc without the patch isn't eithe
 ```
 docs/          chapters, from the USB to the NVIDIA bug
 patches/nvidia/            3 from Project-VR + ours (0004, see PR #1275)
-patches/monado/            WMR driver, tracking and pacing patches (+ unapplied/)
+patches/monado/            WMR driver, tracking and pacing patches (+ controllers-6dof/)
 patches/basalt/            SLAM fixes and instrumentation
 patches/xrizer/            OpenVR-on-OpenXR fixes for SteamVR titles
 patches/hello_xr-player/   the 360/VR180 player

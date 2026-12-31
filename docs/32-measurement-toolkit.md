@@ -183,6 +183,18 @@ the driver's 268 empty-poll log lines per second also silenced the only offline 
 and the stale file left behind looked exactly like a CSV writer dying mid-session.
 `VR_POSE_CSVS=0` turns them off on their own.
 
+## Late frames are not lost frames
+
+`Delivered frame X ms late` compares the delivery with the pacer's own prediction, so a game holding 90 fps can log most of
+its frames as late. A lost frame is a refresh that shows the same app frame again. Count those in Monado's metrics file:
+
+```bash
+XRT_METRICS_FILE=/path/to/metrics.bin XRT_METRICS_EARLY_FLUSH=true   # in the environment of monado-service
+scripts/parse-metrics.py /path/to/metrics.bin [start_byte_offset]    # "repeats" per session
+```
+
+The file grows for the whole run; to score one window, note its size before the window and pass it as the offset.
+
 ## SLAM pose CSVs — the offline set
 
 `scripts/slam-analysis/` holds nine one-question tools that read the per-session pose CSVs any

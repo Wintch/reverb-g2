@@ -1,7 +1,7 @@
 # 61 — Surviving the USB2 storm: companion hot-reconnect
 
 **Status: RESOLVED. Built, measured, 13/13 forced re-enumerations recovered (2026-08-19, T227);
-natural re-enumerations were later exercised too (see the T244 follow-up below; patches
+natural re-enumerations exercised too (patches
 `patches/monado/0090`/`0093`/`0094`).**
 
 ## Why this exists
@@ -59,9 +59,8 @@ In `wmr_hmd.c`, on the same read thread:
 4. **Re-assert the panel.** A companion power cycle is exactly the case where screen-enable is
    lost, and a panel dark until relaunch is the historical symptom. This is the same recovery
    `wmr_hmd_activate_reverb` already performs for the same reason.
-5. **Try to re-sync presence.** The proximity message is *change-driven*, so after an outage
-   the driver can sit on a pre-outage value indefinitely — if the wearer doffed during the
-   dropout, presence would be wrong until they moved the headset again.
+5. **Optionally re-sync presence** (off by default since 0094, see below). The proximity message is
+   *change-driven*, so after an outage presence stays on its pre-outage value until the sensor next changes.
 
 Retries are every **250 ms** while dead, and both thresholds are **time**, not error counts:
 the error count accrues at whatever rate the shared read loop happens to be running, so a count
@@ -92,35 +91,27 @@ again after a reset. A natural storm outage is ~2.9 s, so expect the same order.
 
 **We reopen within one retry interval of the device coming back.** That is the honest claim.
 
-## Side-finding, and it is not small
+## Clock disturbances after a reconnect: caused by our driver, fixed
 
-Across the same run: **13 reconnects, 11 camera-clock recoveries, 10 IMU-clock recoveries** —
-essentially one clock-domain disturbance per companion re-enumeration, on the USB3 stream,
-which never dropped. The headset's internal clock is perturbed by the companion coming back:
-`IMU sample from the past by 3.5 s`, `Dropping frame bundles … older than the last accepted`,
-then `clock recovered`. Patches 0021/0022's guards are what keep this from being fatal, and
-this is a plausible mechanism for the long-standing note that *"a companion USB2
-re-enumeration preceded one total constellation-candidate blackout"*.
-
-**Caveat, stated because it matters:** this was measured with a forced `USBDEVFS_RESET`, which
-may be harsher than a natural drop. The cheap next check is to grep a real stormy session's
-service log for the same 1:1 pattern between companion errors and `clock recovered`.
+The first version of 0090 read the proximity value with `os_hid_get_feature` after each reconnect. The device never
+answers it (0 successes, 48 failures), so it blocked for the usbhid control-transfer timeout, 1.4-5.0 s, inside
+`wmr_run_thread`, which also reads the IMU and cameras; the backlog then pushed the clock-offset filter into a
+~3.5 s rejection hole. Patch 0094 turns the read off by default (`WMR_COMPANION_RECONNECT_RESYNC=1` to A/B it) and
+patch 0093 makes the IMU offset filter backlog-aware. In one session with 66 natural re-enumerations afterwards:
+no rejection, no dropped bundles, no stall above 60 ms except one 3.0 s `open()`. Full chain in
+[`docs/06`](06-known-issues.md), "The wearer gets relocated on every companion drop".
 
 ## What is NOT covered
 
 * **The dropouts themselves.** They are the link's (docs/60). This makes them survivable, not
   rare. The rev2A cable question stands on its own.
-* **Audio.** The USB audio sink is PipeWire's to recreate; it already does, and the wearer
-  hears the gap. Out of scope here.
+* **Audio.** Not handled by the driver. See [`docs/06`](06-known-issues.md#headset-sound-cuts-out),
+  "Headset sound cuts out".
 * **The USB3 branch.** Hololens sensors — IMU, cameras, controller tunnel — have never dropped
   in any capture on either OS. Nothing that matters for tracking passes through the companion,
   and the reconnect is deliberately scoped so it can never touch that path.
-* **Presence re-sync**, if the feature read turns out unsupported. Measured on this unit: the
-  device answers `-1` to a feature-report read of the IPD/proximity id, so after a reconnect
-  presence stays on its pre-outage value until the sensor next changes. The driver says so in
-  the log rather than pretending. A real fix would be a doff/don during an outage — the failure
-  is bounded (presence is wrong only until the wearer next moves the headset), and the debounce
-  already fails toward "worn", which is the safe direction.
+* **Presence re-sync.** This unit answers `-1` to a feature-report read of the IPD/proximity id, so after a
+  reconnect presence is wrong until the wearer next moves the headset. The debounce fails toward "worn".
 
 ## How to verify it in a session
 
@@ -134,16 +125,3 @@ Expect one error line and one `Companion device RECONNECTED on /dev/hidrawN afte
 per re-enumeration. `USBDEVFS_RESET` does not always tear the device down — when devnum and the
 node both stay put and the driver logs nothing, the reset was a no-op and the run tested
 nothing. Run it again; that is why the tool prints context and leaves the verdict to the log.
-
-## Follow-up 2026-08-21 (T244): the side-finding was ours, and it is fixed
-
-The "clock-domain disturbance per re-enumeration" above was not the headset's clock. Timing each
-step of `wmr_run_thread` named it: the proximity re-sync `os_hid_get_feature` this patch added
-after a reconnect **blocks 1.4-5.0 s** (usbhid control-transfer timeout; the device never answers
-— 0 successes, 48 failures) inside the loop that also reads the IMU and cameras. The backlog then
-pulled `hw2mono` into a 3.5 s rejection hole. Patch 0094 gates the read off
-(`WMR_COMPANION_RECONNECT_RESYNC=1` for an A/B) and keeps the per-step stall warnings; patch 0093
-makes the IMU offset filter backlog-aware. 66 natural re-enumerations in one session afterwards:
-no rejection, no dropped bundles, no stall above 60 ms but one 3.0 s `open()`. Full chain in
-docs/06, "The wearer gets relocated on every companion drop". 0090's recovery itself (re-find,
-swap, re-assert panel at ~1.5 ms) is unchanged and was exercised 66 times.

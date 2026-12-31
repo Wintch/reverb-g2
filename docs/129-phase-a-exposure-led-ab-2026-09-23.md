@@ -5,6 +5,10 @@ nobody wearing anything; controllers placed in front of the headset by hand. Cov
 the hare_ware A/B handoff (exposure x LED intensity). Phase B (building and running hare_ware's
 branch) was not run.
 
+**Later worn measurements ([docs/03](03-controllers.md#tried-and-dropped)) change how to read this.** The LED level number
+is inverse (60 bright, 200 and more dim), so "intensity 200" below is a dim drive, not a strong one. The settings in use
+are exposure 2000 us and the power-on LED level. Why A3 (no command) found nothing while A4 did is not explained.
+
 ## Caveats, stated up front
 
 - **Right controller never registered, in any of the four runs** (`WARN [wmr_hmd_create] Failed
@@ -35,10 +39,9 @@ branch) was not run.
 The issue we posted (`hare_ware/monado` #1) said our 400/1-black-vs-6000/100-clean numbers were
 taken with the LEDs at firmware default (no intensity command at all) and might not carry over
 to a stack that drives them. **A3 vs A4 is exactly that test, and the answer is that they do not
-carry over.** A short exposure is not inherently unworkable on a G2 controller camera; it needs
-the LED drive to go with it.
+carry over.** A short exposure is not inherently unworkable on a G2 controller camera.
 
-For our own stack, A1 (the current default) already works and has more simultaneous blobs than
+In this desk run, A1 (6000/100) works and has more simultaneous blobs than
 A4. Whether A4's shorter exposure buys anything real (lower motion blur in fast motion was the
 original hypothesis) was **not tested**: all four runs were at rest, desk-only, with no
 deliberate fast motion despite the plan asking for a 30 s fast-motion window per run. That

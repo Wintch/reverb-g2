@@ -32,7 +32,8 @@ Checks (over ALL objects in the repo by default, not just HEAD):
         - SteamID64                          7656119xxxxxxxxxx
      These are reported like literal hits and make the check fail. Some hits will be false
      positives (a documentation example, a version string that looks like an address):
-     the checker prints them and a human decides. The all-zero and all-ff MAC are skipped.
+     the checker prints them and a human decides. The all-zero and all-ff MAC are skipped,
+     and so are the placeholders 00:11:22:33:44:55 and AA:BB:CC:00:00:0x of the unit tests.
 
 Point 3 is the one that matters. `git grep -I` skips binaries, so a .gz with private data
 inside passes a git-grep-based check without anyone looking at it. That is exactly what
@@ -68,6 +69,9 @@ CLASSES = {
         rb"|172\.(?:1[6-9]|2\d|3[01])\.%(o)b\.%(o)b)(?!\d)" % {b"o": _OCTET}),
     "SteamID64": re.compile(rb"(?<!\d)7656119\d{10}(?!\d)"),
 }
+
+# Documentation addresses used by the fake-HID tests in the patches; no real device.
+PLACEHOLDER_MAC = re.compile(r"00:11:22:33:44:55|AA:BB:CC:00:00:0[0-9A-F]", re.IGNORECASE)
 
 failures = 0
 
@@ -163,6 +167,8 @@ def class_hits(bodies):
                     digits = re.sub(r"[:-]", "", text).lower()
                     if len(set(digits)) == 1 and digits[0] in "0f":
                         continue                       # 00:..:00 / ff:..:ff carry no identity
+                    if PLACEHOLDER_MAC.fullmatch(text):
+                        continue                       # made-up addresses of the unit tests
                 found.setdefault(name, set()).add(text)
     return {k: sorted(v) for k, v in found.items()}
 

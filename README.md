@@ -29,7 +29,7 @@ this headset. `scripts/bootstrap-lab.sh` downloads each project at a fixed commi
 | NVIDIA open kernel modules | Drive the headset's DisplayPort link | `0004` fixes the bug that kept the panel dark at 90 Hz; `0001`-`0003` come from Project-VR |
 | [Monado](https://monado.freedesktop.org/) | The OpenXR runtime: talks to the headset and the controllers, and puts the image on the panel | 76 patches to its Windows Mixed Reality driver, tracking and frame pacing |
 | [Basalt](https://gitlab.freedesktop.org/mateosss/basalt) | Works out where the head is from the headset's four cameras (6DoF); a library that Monado loads | 21 patch files: latency, memory, shutdown |
-| [xrizer](https://github.com/Supreeeme/xrizer) | Lets SteamVR (OpenVR) games run on Monado, without SteamVR | 17 patches |
+| [xrizer](https://github.com/Supreeeme/xrizer) | Lets SteamVR (OpenVR) games run on Monado, without SteamVR | 23 patches |
 | hello_xr player | A 360 / VR180 / flat video and photo player, grown from the OpenXR sample program | 25 patches |
 
 ## The one rule that matters
@@ -50,9 +50,9 @@ and this project produced four confidently wrong conclusions that were all reach
 | Head tracking, 3DoF | ✅ solid (IMU, `WMR_SLAM=0`) |
 | Head tracking, 6DoF | ✅ real Basalt SLAM, confirmed across multiple full game sessions (`docs/23`), with occasional divergence (`docs/39`, `docs/80`) |
 | 360 / VR180 player | ✅ our own, built on `hello_xr`; 8K stereo at 60 fps |
-| Headset audio | ✅ both speakers and the microphone (2026-12-30: a tone on each speaker, heard by a person and recorded by the headset's own microphone 30 to 60 dB above silence). It shares a marginal USB2 contact with the panel, see `docs/22`; `bootstrap-lab.sh deps` hides this sound card from the desktop, see below |
-| Controllers, orientation | ✅ 3DoF from the IMUs; buttons and battery fixed by the Monado series. The haptic output name resolves, but vibration over the headset tunnel does not work yet (0078, unapplied) |
-| Controllers, position (6DoF) | ⚠️ optical constellation tracking was usable in a game on 2026-12-30 (right hand almost perfect, left hand still failing, `docs/125` §10), but only its first steps are in the applied series. The rest, including the ghost-pose defenses, is in `patches/monado/unapplied/` and is **not part of the build** (`docs/03`, `docs/125`) |
+| Headset audio | ✅ both speakers and the microphone (2026-12-30: a tone on each speaker, heard by a person and recorded by the headset's own microphone 30 to 60 dB above silence). The sound cuts when the headset's USB2 branch drops, see `docs/06`; `bootstrap-lab.sh deps` hides this sound card from the desktop, see below |
+| Controllers, buttons and orientation | ✅ buttons, sticks and battery; orientation from the IMUs. Vibration does not work over the headset radio; on a Bluetooth adapter it is opt-in (`controllers-6dof`) |
+| Controllers, position (6DoF) | ⚠️ worn and playable to about 65 cm from the headset; fast motion loses the hand, which recovers quickly. Build with `CONTROLLERS_6DOF=1` (`patches/monado/controllers-6dof/`), put both controllers on a host Bluetooth adapter near the player, and use the settings of [`docs/03`](docs/03-controllers.md) or the [container steps](container-test/README.md#hands-in-6dof) |
 | SteamVR with Monado's own `driver_monado` | ❌ `driver_monado` loads and sees the G2, but is blocked acquiring the display lease; xrizer is the working path |
 | SteamVR titles (via [xrizer](https://github.com/Supreeeme/xrizer)) | ✅ multiple titles confirmed working end to end, bypassing `vrmonitor` entirely, see `docs/23` |
 | SteamVR with the Oasis driver, no Monado | ✅ on KDE Plasma under X11, with both controllers and rumble on a host Bluetooth adapter; a separate route, see `docs/138` and `docs/140` |
@@ -73,17 +73,20 @@ and this project produced four confidently wrong conclusions that were all reach
   (2026-10-13): the Monado camera teardown loop (8/8 clean), the NVIDIA 0002 lease hook
   (6/6 lease cycles, a worn check showed a 90 Hz panel), and the player's seek, frame step,
   recenter, audio hand-back and playlist.
-- **Still unverified:** the neck-arm sign flip of Monado 0115 (needs a blind wearer A/B), and
-  a game through the patched xrizer build (0014-0017).
-- **Controller position tracking** is the main open engineering item. The unapplied Monado
-  patches build on the published series and were worn once; the left hand is the next problem (`docs/125` §10).
+- **Still unverified:** the neck-arm sign flip of Monado 0115 (needs a blind wearer A/B).
+- **Controller position tracking**, open limits: reach past 65 cm, near hands, fast movement. Some games need a hand
+  tilt, `XRIZER_HAND_TILT_FILE` ([`patches/xrizer`](patches/xrizer/README.md#hand-pitch)). Since 2026-12-30 the series also
+  reports the hands' velocity (it was always zero), which SUPERHOT VR needs to register a punch (worn).
+- **Games** (2026-12-30): SUPERHOT VR, Propagation VR, I Expect You To Die, Blast the Past, Droid Repair Bay and the hub of
+  The Lab were judged playable by the wearer. None has been played for 30 minutes in a row yet, the bar for calling one
+  stable ([`docs/23`](docs/23-game-compatibility.md#current-stack)).
 - **Pairing a new controller to the headset radio** still needs Oasis on Windows. Bonding to a
   host Bluetooth adapter works on Linux (`docs/136`, `docs/03`).
 - **Monado pin:** the series stays on `735e29e4e`. Upstream moved, and bumping the pin needs a
   rebase of the whole series. Upstream MR status is in `docs/18`.
 - `applies-on-base.txt` shows that every series applies on its pinned base (Monado 76, Basalt
-  21, xrizer 17, hello_xr player 25). On 2026-12-27 the four were cloned from upstream
-  into an empty directory, patched and built on Debian 13 with the commands of `bootstrap-lab.sh`, and the resulting Basalt tracked
+  21, xrizer 23, hello_xr player 25). On 2026-12-27 the four were cloned from upstream
+  into an empty directory (xrizer then had 17 patches), patched and built on Debian 13 with the commands of `bootstrap-lab.sh`, and the resulting Basalt tracked
   a recording with the configuration of `scripts/`. On 2026-12-30 `deps`, `sources` and `build`
   ran in a bare Debian 13 container with a new user. That test found that `sources` failed for anyone who had never configured git,
   with an error that blamed the patches; it is fixed. Nothing built there was run, and a Debian desktop install was not tried.
@@ -159,9 +162,9 @@ avoids the open question about `0002` described in [`patches/nvidia/README.md`](
 `scripts/nvidia-patch-guard.sh` after one.
 
 `sources` applies each series from its `patches/<series>/applies-on-base.txt`, generated by
-`scripts/check-series-apply.sh`. All four series apply in full: Monado (76 patches), Basalt (21 files), xrizer (17) and the hello_xr player (25).
-The Monado patches that do not apply on the pinned base live in `patches/monado/unapplied/`
-and are not read by anything (see `patches/monado/README.md`).
+`scripts/check-series-apply.sh`. All four series apply in full: Monado (76 patches), Basalt (21 files), xrizer (23) and the hello_xr player (25).
+The controller 6DoF series, `patches/monado/controllers-6dof/` (81 patches after the 76), is applied only with
+`CONTROLLERS_6DOF=1` on `sources` (see `patches/monado/README.md`).
 
 Read [`docs/00-hardware-usb.md`](docs/00-hardware-usb.md) first. If the companion device
 `03f0:0580` is missing from `lsusb`, the problem is the USB port, not the software — and
@@ -208,7 +211,7 @@ it is obvious which changes are ours.
 ```
 docs/               the manual, one chapter per procedure
 patches/nvidia/     open kernel module patches, incl. the 6 bpc fix
-patches/monado/     WMR driver, tracking and pacing patches (+ unapplied/)
+patches/monado/     WMR driver, tracking and pacing patches (+ controllers-6dof/)
 patches/basalt/     SLAM fixes and instrumentation
 patches/xrizer/     OpenVR-on-OpenXR fixes for SteamVR titles
 patches/hello_xr-player/   the 360/VR180 viewer
@@ -220,6 +223,9 @@ windows-kit/        Windows-side bring-up and capture tools
 tools/              ovrplugin-stub: a do-nothing OVRPlugin for native Unity VR games
 web/                the credits and licenses page
 ```
+
+Scripts and docs are under the MIT [LICENSE](LICENSE). Each patch under `patches/` is under the licence of the project it
+patches, and some are by other authors (named in the patch header).
 
 ## The manual
 
@@ -313,8 +319,7 @@ What would actually move this forward now:
   the (also resolved) flicker, not the core bug anymore.
 - **More title reports through [xrizer](https://github.com/Supreeeme/xrizer)**,
   the working SteamVR path. Results go in `docs/23`.
-- **Controller position tracking**: worn reports with the unapplied Monado patches
-  (`patches/monado/README.md`, `docs/125` §10).
+- **Controller position tracking**: worn reports with the `patches/monado/controllers-6dof/` patches.
 
 If you have (or can donate) an **HP Omnicept** — same headset, plus Tobii eye-tracking —
 reports are welcome: Monado already treats it as a Reverb G2 at the USB level, but nobody here has tried one.

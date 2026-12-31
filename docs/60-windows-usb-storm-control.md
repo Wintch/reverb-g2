@@ -1,10 +1,9 @@
 # The Windows control for the USB2 storm — the fault is the LINK, not the Linux stack
 
-**Status: measured 2026-08-19, 79-minute capture. This document RETRACTS the retraction made
-the same day.** At the close of T225 the rev2A cable recommendation was withdrawn on the
-argument that "the same cable and headset run long sessions on Windows normally". That was an
-impression, not a measurement. `windows-kit/usb-storm-monitor.ps1` was written to turn it into
-a number; it was run, and **the number says the opposite of the impression**.
+**Status: measured 2026-08-19, 79-minute capture.** The same headset, cable and computer drop the USB2 branch at a
+similar rate under Windows and under Linux. What it sounds like and what to do about it:
+[`docs/06`](06-known-issues.md#headset-sound-cuts-out), "Headset sound cuts out"; later drop figures
+on Linux: [`docs/22`](22-cable-connector-diagnosis.md#sound-cuts-measured-numbers).
 
 ## The pre-registered decision rule
 
@@ -83,21 +82,8 @@ climb, plateau, exactly the Linux profile.
    in *consequence* is still ours to fix, and `patches/monado/0049`'s backoff plus a proper
    reconnect path are the right work regardless of who owns the cable.
 4. **The fault was perceived on Windows too, unprompted**: audio dropping out during the
-   session. That matches the audio device's 274 disconnects exactly. "Windows runs fine" was
+   session, which matches the audio device's 274 disconnects. "Windows runs fine" was
    true about *gameplay*, not about the link.
-
-## Why the earlier reasoning went wrong
-
-The retraction at T225's close was logically sound and empirically unfounded: it treated an
-unmeasured impression ("Windows sessions run normally") as a control. The failure mode is worth
-naming, because this project has hit it before — **a control you did not instrument is not a
-control, it is a memory.** The same paragraph that made the wrong call also named the right
-next step (run the Windows capture), which is why it took one evening to correct.
-
-T189/T190's "the storm is universal at idle" finding was cited in support of the Linux-stack
-conclusion. It never supported it: universality at idle rules out *load* as the trigger, on
-either OS, and is equally consistent with a bad link. It is now on the correct side of the
-ledger.
 
 ## What is still open
 

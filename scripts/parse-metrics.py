@@ -21,8 +21,8 @@
 # METHOD: the file is a nanopb stream of length-prefixed monado_metrics_Record messages. Record is a
 # oneof; tags: 1=version 2=session_frame 3=used 4=system_frame 5=system_gpu_info 6=system_present_info.
 # A `used` record maps one compositor frame (system_frame_id, tag 3) to the app frame it showed
-# (session_frame_id, tag 2). Presents that reuse a session_frame_id are reprojections:
-#   reprojections = total presents - unique app-frames shown.
+# (session_frame_id, tag 2). A refresh that shows the same app frame as the refresh before it
+# is a repeat; repeats are counted per session (session_id, tag 1).
 # session_frame carries `discarded` (tag 14): an app frame dropped because a newer one arrived
 # (app faster than the display) -- the opposite of a reprojection.
 import sys
@@ -62,11 +62,12 @@ while i < n:
             continue
         hist[f] = hist.get(f, 0) + 1
         if f == 3:  # used
-            sfid = sysid = None
+            sess = sfid = sysid = None
             for ff, w, v in fields(val):
-                if ff == 2 and w == 0: sfid = v
+                if ff == 1 and w == 0: sess = v
+                elif ff == 2 and w == 0: sfid = v
                 elif ff == 3 and w == 0: sysid = v
-            used.append((sysid, sfid))
+            used.append((sess, sysid, sfid))
         elif f == 2:  # session_frame (app frame)
             fid = None; disc = 0
             for ff, w, v in fields(val):
@@ -82,9 +83,24 @@ NAME = {1: "version", 2: "session_frame", 3: "used", 4: "system_frame",
 print("records:", recs)
 print("by type:", {NAME.get(k, k): v for k, v in sorted(hist.items())})
 if used:
-    tot = len(used); uniq = len(set(sf for _, sf in used if sf is not None))
-    print(f"USED: {tot} presents, {uniq} unique app-frames -> reprojections={tot - uniq} "
-          f"({100 * (tot - uniq) / tot:.1f}%)")
+    # A repeat is a refresh that shows the same app frame as the one before it. Counted per session:
+    # frame ids restart when a game opens another one.
+    by = {}
+    for sess, sysid, sfid in used:
+        by.setdefault(sess, []).append((sysid, sfid))
+    for sess, rows in sorted(by.items(), key=lambda kv: -len(kv[1])):
+        rows.sort(key=lambda r: r[0] or 0)
+        runs = []; run = 0
+        for prev, cur in zip(rows, rows[1:]):
+            if cur[1] == prev[1]:
+                run += 1
+            elif run:
+                runs.append(run); run = 0
+        if run:
+            runs.append(run)
+        rep = sum(runs)
+        print(f"USED, session {sess}: {len(rows)} refreshes, {rep} repeats ({100 * rep / len(rows):.2f}%) "
+              f"in {len(runs)} runs, longest {max(runs, default=0)}")
 if sframes:
     shown = sum(1 for _, d in sframes if not d); disc = sum(1 for _, d in sframes if d)
     print(f"SESSION_FRAME: {len(sframes)} app-frames (shown={shown}, discarded={disc})")

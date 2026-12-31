@@ -8,6 +8,9 @@
 #   ./bootstrap-lab.sh build      compile monado/basalt/hello_xr/xrizer only
 #   ./bootstrap-lab.sh patch-nv   apply the Project-VR patches to NVIDIA's DKMS tree
 #
+# CONTROLLERS_6DOF=1 makes 'sources' (and 'all') also apply patches/monado/controllers-6dof/
+# (controllers tracked in position, see patches/monado/README.md). Off by default.
+#
 # The real order is: deps -> nvidia -> REBOOT -> sources -> build -> patch-nv -> REBOOT.
 # Running with no argument does deps+sources+build and tells you when to reboot.
 #
@@ -73,7 +76,7 @@ BASE="${BASE:-$TARGET_HOME/vr}"
 as_user_step() {
 	if [ "$IS_ROOT" = "1" ]; then
 		echo "    (step '$1' as $TARGET_USER, so the tree does not end up root-owned)"
-		"$RUNUSER" -u "$TARGET_USER" -- env HOME="$TARGET_HOME" BASE="$BASE" "$0" "$1"
+		"$RUNUSER" -u "$TARGET_USER" -- env HOME="$TARGET_HOME" BASE="$BASE" CONTROLLERS_6DOF="${CONTROLLERS_6DOF:-}" "$0" "$1"
 	else
 		"do_$1"
 	fi
@@ -203,14 +206,16 @@ clone_at() {   # url dir sha
 # apply_series <dir> <series>: apply patches/<series>/applies-on-base.txt in order, each
 # with `git am` and then `git am -3`, the way scripts/check-series-apply.sh generated the
 # list. `# SKIP` lines are patches that do not apply on the pinned base and are left out.
-# Safe to re-run: a tree already tagged bootstrap-<series> is left alone, and a stale
-# `git am` left by an earlier failed run is aborted first.
+# Safe to re-run: a tree already tagged bootstrap-<series> (slashes become dashes) is left
+# alone, and a stale `git am` left by an earlier failed run is aborted first. A second
+# argument names another list file than applies-on-base.txt.
 apply_series() {
 	local dir="$1" series="$2"
-	local list="$REPO_DIR/patches/$series/applies-on-base.txt" line n=0 skipped
+	local list="$REPO_DIR/patches/$series/${3:-applies-on-base.txt}" line n=0 skipped
+	local tag="bootstrap-${series//\//-}"
 	[ -f "$list" ] || { echo "    missing $list (scripts/check-series-apply.sh --write)" >&2; return 1; }
-	if git -C "$dir" rev-parse -q --verify "refs/tags/bootstrap-$series" >/dev/null; then
-		echo "    $dir already carries the $series patches (tag bootstrap-$series), skipping"
+	if git -C "$dir" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+		echo "    $dir already carries the $series patches (tag $tag), skipping"
 		return 0
 	fi
 	[ -d "$dir/.git/rebase-apply" ] && git -C "$dir" am --abort
@@ -231,11 +236,11 @@ apply_series() {
 		n=$((n + 1))
 	done < "$list"
 	skipped=$(grep -c '^# SKIP ' "$list")
-	git -C "$dir" tag "bootstrap-$series"
+	git -C "$dir" tag "$tag"
 	echo "    applied $n $series patches"
 	if [ "$skipped" -gt 0 ]; then
 		echo "    !! $skipped $series patches do NOT apply on this base and were left out (# SKIP in"
-		echo "       $list). This tree is not the one the lab rig runs; see patches/monado/README.md (How the series is applied; unapplied/)."
+		echo "       $list). This tree is not the one the lab rig runs; see patches/monado/README.md (How the series is applied; controllers-6dof/)."
 	fi
 }
 
@@ -247,6 +252,9 @@ do_sources() {
 	clone_at https://gitlab.freedesktop.org/monado/monado.git monado \
 		735e29e4e7552b254528dbb20e0e96ec8f32368c || return 1
 	apply_series monado monado || return 1
+	if [ "${CONTROLLERS_6DOF:-}" = 1 ]; then
+		apply_series monado monado/controllers-6dof applies-on-series.txt || return 1
+	fi
 
 	echo "### Basalt (SLAM)"
 	clone_at https://gitlab.freedesktop.org/mateosss/basalt.git basalt \
@@ -359,5 +367,5 @@ case "$STEP" in
 		echo
 		echo "=== Driver still missing: '$0 nvidia', reboot, then '$0 patch-nv' ==="
 		;;
-	*) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+	*) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

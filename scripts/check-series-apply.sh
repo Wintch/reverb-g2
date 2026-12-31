@@ -13,7 +13,7 @@
 # bootstrap-lab.sh reads: listed patches are applied the same way, `# SKIP` lines are not.
 # Re-run it with --write whenever a series or its base changes.
 #
-# Several series here are not linear (patches/monado/README.md, "How the series is applied" and unapplied/): a skipped patch can leave the ones
+# Several series here are not linear (patches/monado/README.md, "How the series is applied" and controllers-6dof/): a skipped patch can leave the ones
 # after it applying to a tree that never existed on the rig. The list says what applies,
 # not what was tested together.
 

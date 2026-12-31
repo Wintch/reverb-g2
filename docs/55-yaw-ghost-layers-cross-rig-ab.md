@@ -1,11 +1,11 @@
 # Yaw-ghost layers (0074/0076/0077) cross-rig A/B: layers 1+2 validated, 0077's first hardware run found and fixed a seed-poisoning runaway (2026-08-18/19)
 
 Everyday system (KDE/X11, 60Hz, unpatched 550 driver), headset on desk, controllers moved by
-hand in front of it. Patch availability: 0076/0077/0082 are in `patches/monado/unapplied/`; 0074/0080/0081 are
+hand in front of it. Patch availability: 0074/0076/0077/0082 are in `patches/monado/controllers-6dof/`; 0080/0081 are
 lab-branch commits not exported to this repo; only 0079 is in the shipped series.
 
 Binary: dev's `lab-full` tip `fd58d9515` + 4 new commits (see
-`patches/monado/0079-*` and `patches/monado/unapplied/0082-*`). This is the first measurement of the yaw-ghost layer stack on a
+`patches/monado/0079-*` and `patches/monado/controllers-6dof/0082-*`). This is the first measurement of the yaw-ghost layer stack on a
 second rig, and the **first hardware execution of 0077 (`WMR_CONSTELLATION_SEED_PRIOR`) ever**.
 
 ## Method (after several false starts — see "instrumentation traps" below)
