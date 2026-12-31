@@ -14,6 +14,7 @@
 !*.txt
 !*.py
 !*.sh
+!container-test/**/Dockerfile
 !*.c
 !*.h
 !container-test/*.cpp

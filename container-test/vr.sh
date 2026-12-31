@@ -64,6 +64,9 @@ free() {   # the desktop may take the headset as a monitor ~2 s after it wakes, 
 lit() {   # without the headset's display Monado draws in a desktop window and everything else looks fine
 	for _ in $(seq 100); do grep -q 'found display mode\|Target backend xcb' "$1" && break; kill -0 "$SVC" 2>/dev/null || break; sleep 0.2; done
 	grep -a 'found display mode' "$1" | tail -1 | tee -a "$RUN/run.txt" | grep . || { say "Monado did not take the headset's display:"; grep -a 'Target backend\|ERROR' "$1" | tail -4; return 1; }; }
+exposure() {   # the controller cameras' exposure file starts as "manual <US>" when VR_ENV names both, not as "auto"
+	local kv f= us=; for kv in ${VR_ENV:-}; do case $kv in WMR_CONTROLLER_CAM_EXPOSURE_FILE=*) f=${kv#*=} ;; WMR_CONTROLLER_CAM_EXPOSURE_US=*) us=${kv#*=} ;; esac; done
+	[ -z "$f" ] || [ -z "$us" ] || echo "manual $us" >"$f"; }
 image() {  # image <label> <old|new> <seconds>
 	local T=("XRT_COMPOSITOR_DESIRED_MODE=${HMD_MODE:-2}") o p
 	headset || return 1
@@ -72,6 +75,7 @@ image() {  # image <label> <old|new> <seconds>
 	# dead zone and pacer as scripts/jack-in-wayland.sh, scale as the titles in scripts/vr-launcher.py: without the dead zone the sticks steer by themselves, without
 	# the pacer setting a game can lock to 45 fps, and Monado's default of 140 % resolution overloads this card
 	[ "$STEP" != game ] || T+=(WMR_STICK_DEADZONE=0.15 U_PACING_APP_PIPELINED=true U_PACING_APP_USE_MIN_FRAME_PERIOD=true XRT_COMPOSITOR_SCALE_PERCENTAGE=100 ${VR_ENV:-})
+	[ "$STEP" != game ] || exposure
 	python3 $V/panelstat.py $(($3 + 60)) >"$RUN/$1-panel.txt" 2>&1 & p=$!
 	slam "$2" "$RUN/$1" && start "$1" "${T[@]}" "${SLAM[@]}" && { [ -z "${DISPLAY:-}" ] || free "$RUN/$1.log"; } && real "$RUN/$1.log" && lit "$RUN/$1.log" || { stop; kill $p; return 1; }
 	grep -aE '^\s*(left|right): ' "$RUN/$1.log" | tail -2 | tee -a "$RUN/run.txt"

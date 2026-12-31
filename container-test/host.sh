@@ -6,12 +6,20 @@
 #   host.sh create <gpu|sensors|display|ab|game> [seconds] [x11|direct]    then: docker start -a reverb-prueba
 #   host.sh clean             root: stop and remove the container, the rule, the nodes and the cookie; the results stay
 # Settings: DATA (results folder, default /srv/reverb-prueba), IMAGE (the tag you built, default reverb-prueba:2), XUSER_DISPLAY, EXPECT_GPU (step 1 fails on any other card), HMD_MODE (1 = 90 Hz), VK_DISPLAY (output number for `direct`),
-#   CONTROLLERS (1 = also open the G2 controllers paired with the host over Bluetooth), IPC (`game`: host folder for Monado's socket, writable by user 10099, mode 2770),
+#   CONTROLLERS (1 = also open the G2 controllers paired with the host over Bluetooth; 6dof = the same, and `create game` adds the
+#   settings for hands with position, SIXDOF below; VR_ENV words override them), IPC (`game`: host folder for Monado's socket, writable by user 10099, mode 2770),
 #   VR_ENV (`game`: extra VAR=value words for Monado; a title's own tracker goes in as BASALT_CFG=P2 SLAM_THREADS=6, see README.md)
 set -u
 DATA=${DATA:-/srv/reverb-prueba}; IMAGE=${IMAGE:-reverb-prueba:2}; D=${XUSER_DISPLAY:-:0}; G=10099
 RULE=/run/udev/rules.d/99-reverb-prueba.rules; NODES=/dev/reverb-prueba; COOKIE=/run/reverb-prueba.xauth; IDS="03f0:0580 045e:0659"
-PADS="045e:066a"; [ "${CONTROLLERS:-0}" = 1 ] || PADS=
+PADS="045e:066a"; case "${CONTROLLERS:-0}" in 1|6dof) ;; *) PADS= ;; esac
+# CONTROLLERS=6dof: the settings of the worn sessions with both hands in 6DoF (README.md). The exposure file is written by vr.sh.
+SIXDOF="XRT_COMPOSITOR_SCALE_PERCENTAGE=85 U_PACING_APP_PIPELINED=false SLAM_QUAT_NORM_CHECK=1 SLAM_SESSION_ANCHOR_RADIUS_CM=300 \
+WMR_CAM_TS_MID_EXPOSURE=1 SLAM_PREDICTION_TYPE=2 SLAM_PRED_FREEZE_POSITION=1 SLAM_PRED_POSITION_HORIZON_MS=60 SLAM_CORRECTION_SPREAD_MS=25 \
+SLAM_CORRECTION_AVG_N=3 VIT_QUEUE_DEPTH=1 WMR_CONSTELLATION_CONTROLLERS=1 WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG=30 \
+WMR_CONTROLLER_SOLVE_YAW_CORRECT=0.05 WMR_CONSTELLATION_YAW_PRIOR_DEG=60 WMR_CONSTELLATION_SEED_PRIOR=1 WMR_CONSTELLATION_HOLD_MS=600000 \
+WMR_CONSTELLATION_POS_FILTER=2 WMR_CONTROLLER_POS_HORIZON_MS=50 WMR_CONTROLLER_POS_CAM_HOLD_MS=30 WMR_CONTROLLER_GRAVITY_PULL=1 \
+WMR_CONTROLLER_CAM_EXPOSURE_US=2000 WMR_CONTROLLER_CAM_EXPOSURE_FILE=/data/exposure.txt"
 RUN=${RUN:-0}; bad=0
 do_() { if [ "$RUN" = 1 ]; then "$@" || { echo "FAILED: $*" >&2; bad=1; return 1; }; else printf '%q ' "$@"; echo; fi; }
 no() { echo "NOT OK: $*" >&2; bad=1; }
@@ -68,6 +76,7 @@ create)
 		A+=(--mount type=bind,src=/dev/bus/usb,dst=/dev/bus/usb --device-cgroup-rule 'c 189:* rw' --device-cgroup-rule "c $(awk '$2=="hidraw"{print $1; exit}' /proc/devices):* rw" --mount type=bind,src=/run/udev,dst=/run/udev,readonly)
 		for n in $(seq 0 15); do A+=(--mount "type=bind,src=$NODES/hidraw$n,dst=/dev/hidraw$n"); done
 	fi
+	[ "$step" != game ] || [ "${CONTROLLERS:-0}" != 6dof ] || VR_ENV="$SIXDOF ${VR_ENV:-}"
 	if [ "$step" = game ]; then   # the game runs in its own container (game.sh) and reaches Monado through this folder
 		[ -d "${IPC:-}" ] || no "game needs IPC, a folder writable by user $G (mode 2770)"
 		A+=(--mount "type=bind,src=${IPC:-},dst=/run/ipc" -e XDG_RUNTIME_DIR=/run/ipc -e "VR_ENV=${VR_ENV:-}")

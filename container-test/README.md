@@ -1,16 +1,14 @@
 # Headset test container
 
 Purpose: two things, with a worn Reverb G2 on a shared GPU host and containers that get as little access as each step
-needs: run a SteamVR game with the G2 controllers ([Running a game](#running-a-game-with-controllers)), and compare two
-Basalt versions, "old" (`df6e970`, the pin until 2026-12-27) and "new" (`805c978`, the pin since). For: whoever runs it
-and whoever owns that host.
-Status of the game step (2026-12-30, RTX 3060 Ti, NVIDIA 595.112.13 with patch `0004`, X11): works worn with one title,
-Aircar, in its own container; see [what works](#what-works-and-what-does-not).
-Status of steps 1 to 3 (2026-12-27, RTX 3060 Ti, NVIDIA 595.112.13, CDI): all pass with the real headset. The blind
-comparison was run at 90 Hz; of its four rounds only the first two, one per version, were worn and moving (`docs/154`). The first runs with the headset found four faults in `vr.sh`, all fixed: it read Monado's log
-before Monado had chosen the headset; it looked for the display in `/sys/class/drm`, which this driver leaves empty
-under X11; it skipped the wake-up when X still listed the output of the previous round; and it accepted a scene that
-Monado had drawn in a desktop window. A step 3 run now fails unless Monado reports the headset's own display mode.
+needs: run a SteamVR game with the G2 controllers ([Running a game](#running-a-game-with-controllers)), with the hands
+in 3DoF or [in 6DoF](#hands-in-6dof), and compare two Basalt versions, "old" (`df6e970`, the pin until 2026-12-27) and
+"new" (`805c978`, the pin since). For: whoever runs it and whoever owns that host.
+Status (RTX 3060 Ti, NVIDIA 595.112.13, patch `0004` for 90 Hz, X11): steps 1 to 3 pass with the real headset
+(`docs/154`); the game step is playable, see [what works](#what-works-and-what-does-not). The scripts of
+[hands in 6DoF](#hands-in-6dof), `bluetooth/`, `headset-audio.sh` and `controllers-check.py` are ported from the ones
+used in the worn sessions; **these published versions have not been run with the headset**. A step 3 run fails unless
+Monado reports the headset's own display mode.
 
 `HMD_MODE` (passed on by `host.sh create`) picks the mode: 2 is 4320x2160 at 60 Hz (default), 1 is 90 Hz, which needs the patched driver
 (`patches/nvidia`; tested by us only on RTX 3060 Ti cards). `panelstat.py` logs what the headset reports about its panel. On the stock driver: 60 Hz gives
@@ -30,6 +28,13 @@ Worn on 2026-12-27: good image. Side effect of the patch: the desktop can now li
 `host.sh` prints the exact host commands (`RUN=1` runs them): `prep`, `check`, `cookie`, `create <step>`, `clean`
 (`check` only reads and always runs).
 Results go to `DATA` on the host, by default `/srv/reverb-prueba`; set it for every `host.sh` command if you want another folder.
+Prerequisites on the host:
+
+- Docker, used as root or by a member of the `docker` group (`host.sh create` and `bluetooth.sh` call it directly).
+- The NVIDIA Container Toolkit (from NVIDIA's repository) and its CDI spec, which `--device nvidia.com/gpu=all` needs:
+  `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`, again after a driver change. Older Docker releases also
+  need CDI switched on (`"features": {"cdi": true}` in `/etc/docker/daemon.json`).
+
 Build the image first, with the tag `host.sh` expects (`IMAGE`, default `reverb-prueba:2`; it is never pulled):
 
 ```
@@ -41,6 +46,12 @@ docker build -t reverb-prueba:2 /tmp/reverb-context
 Order: plug the headset in, `prep`, then per step `create`, `docker start -a reverb-prueba`, `docker rm
 reverb-prueba`; `cookie` (with `XAUTHORITY` set to the X session's file) before step 3 and the game step; `clean` at the end. After a reboot run `prep` again. With `RUN=1`, `create`
 refuses if `check` finds a problem or the cookie is missing.
+Monado is built with `patches/monado` and then `patches/monado/controllers-6dof`
+(`applies-on-series.txt`), also in a tree made before that series existed (the tree is reset to the base series first).
+Rebuild the image after it. Controller position tracking is off unless `WMR_CONSTELLATION_CONTROLLERS=1`, but the
+series is **not** inert without it: it also changes how controllers start (initial tilt from the accelerometer, first
+commands retried), corrects their gyro bias, caps their orientation prediction at 100 ms, and keeps the headset running
+when a Bluetooth controller fails to start or drops (with reconnection).
 `make-context.sh` leaves `COMMITS` and `SHA256SUMS` next to the Dockerfile: they say what the binaries are.
 
 The recording of step 1 is optional: `/data/rec` needs `mav0/` in EuRoC layout with four cameras, and `calib.json`, the Basalt
@@ -75,20 +86,37 @@ position and heading, not height (xrizer patch `0001`).
 
 ### Controllers
 
-Pair both with a Bluetooth adapter on the host; the recipe is in `docs/136`. Tested: a TP-Link UB500 Plus, both paired
-at the first try, with BlueZ in its own container (host network, only `NET_ADMIN` and `NET_BIND_SERVICE`,
-`no-new-privileges`, `/dev/uhid`, no host D-Bus). That Bluetooth container is not part of these scripts.
+Pair both with a Bluetooth adapter on the host ([`bluetooth/`](#bluetooth-container); recipe in
+[`docs/136`](../docs/136-g2-controllers-system-bluetooth.md)). Tested: a TP-Link UB500 Plus. **Put the adapter near the
+player, on a USB extension:** in a rear port of the computer reports were lost for up to 1.9 s at playing distance; on an
+extension there was no hole over 0.06 s while playing. RSSI does not predict it.
 
-Set `CONTROLLERS=1` for `host.sh prep`, `check` and `create`. It makes the udev rule written by `prep` open the hidraw nodes of
-the controllers (`045e:066a`, matched by their Bluetooth HID name) in addition to the headset's, and makes `check`
-accept them. `check` does not require them to be present; it says how many are connected. Wake both before
-starting Monado, which looks for them only at startup. `vr.sh` prints Monado's `left:` and `right:` lines: check them.
+Set `CONTROLLERS=1` (3DoF) or `CONTROLLERS=6dof` for `host.sh prep`, `check` and `create`. Either makes the udev rule
+written by `prep` open the hidraw nodes of the controllers (`045e:066a`, matched by their Bluetooth HID name) in addition
+to the headset's, and makes `check` accept them. `check` does not require them to be present; it says how many are
+connected. Wake both before starting Monado. `vr.sh` prints Monado's `left:` and `right:` lines: check them.
+
+Before playing, with both controllers awake and moving:
+
+```
+sudo python3 -I controllers-check.py 10        # add --light <DATA>/exposure.txt while Monado runs in 6dof
+```
+
+```
+measuring 10 s, keep both controllers moving
+left: <n> reports/s, longest gap <n> ms, battery <n> % (byte <n>)
+right: <n> reports/s, longest gap <n> ms, battery <n> % (byte <n>)
+```
+
+A moving controller reports at 200 Hz, a resting one at 20 Hz. It warns about a gap over 0.1 s (move the adapter) or a
+battery under 25 % (a chosen threshold; `--low`), and exits 1. It only reads the hidraw nodes, so it can run during a
+session.
 
 ### Order
 
 ```
-export CONTROLLERS=1 HMD_MODE=1 IPC=/srv/reverb-ipc          # IPC: the folder made above
-sudo env RUN=1 CONTROLLERS=1 ./host.sh prep
+export CONTROLLERS=1 HMD_MODE=1 IPC=/srv/reverb-ipc          # 6dof instead of 1 for hands with position; IPC: the folder made above
+sudo env RUN=1 CONTROLLERS=$CONTROLLERS ./host.sh prep
 sudo env RUN=1 XAUTHORITY=<the X session's file> ./host.sh cookie
 VR_ENV="XRT_COMPOSITOR_SCALE_PERCENTAGE=85 U_PACING_APP_PIPELINED=false" RUN=1 ./host.sh create game 1800
 docker start -a reverb-prueba                                 # headset on; wait for READY for the game
@@ -112,13 +140,13 @@ name. `host.sh clean` removes both containers.
 
 | Setting | What it does |
 |---|---|
-| `CONTROLLERS` | 1 = open the controllers, as above. Default 0 |
+| `CONTROLLERS` | 1 = open the controllers, as above; `6dof` = also the settings of [hands in 6DoF](#hands-in-6dof). Default 0 |
 | `IPC` | Required. Host folder mounted as `XDG_RUNTIME_DIR` of the Monado container; the socket in it is set to mode 660 |
 | `HMD_MODE` | 1 = 90 Hz, 2 = 60 Hz (default) |
 | `VR_ENV` | `VAR=value` words for Monado, separated by spaces (a value cannot contain one). They come after the defaults below and override them |
 | `BASALT_CFG` | A word inside `VR_ENV`: tracker profile, `new` (default) or `P2` (`scripts/basalt-variants/P2.json`) |
 | `SLAM_THREADS` | A word inside `VR_ENV`: Basalt threads, default 4 |
-| `WMR_CONSTELLATION_CONTROLLERS` | A word inside `VR_ENV`: 1 = position of the hands from the cameras, default 0; see below |
+| `WMR_CONSTELLATION_CONTROLLERS` | A word inside `VR_ENV`: 1 = position of the hands from the cameras, default 0; `CONTROLLERS=6dof` sets it |
 
 The step uses the new Basalt and these defaults: `WMR_STICK_DEADZONE=0.15`, `U_PACING_APP_PIPELINED=true`,
 `U_PACING_APP_USE_MIN_FRAME_PERIOD=true` (the three `scripts/jack-in-wayland.sh` sets) and
@@ -129,8 +157,42 @@ without a message: `WMR_SLAM` (1), `VIT_SYSTEM_LIBRARY_PATH`, `SLAM_CONFIG` (use
 `BASALT_CFG`), `SLAM_CONFIG_PIPELINE_ONLY`, `SLAM_FILTER`, `SLAM_FILTER_ROT_MIN_CUTOFF`, `SLAM_WRITE_CSVS` and
 `SLAM_CSV_PATH`.
 
-Hands are 3DoF by default. `WMR_CONSTELLATION_CONTROLLERS=1` in `VR_ENV` turns their optical position on, but it only
-works with a Monado that has `patches/monado/unapplied/`, which `bootstrap-lab.sh` does not build.
+Hands are 3DoF by default: rotation is tracked, position is estimated.
+
+### Hands in 6DoF
+
+```
+export CONTROLLERS=6dof HMD_MODE=1 IPC=/srv/reverb-ipc
+```
+
+and follow [Order](#order); `VR_ENV` of that example is not needed. `create game` then puts these words before yours in
+`VR_ENV` (yours override them; `SIXDOF` in `host.sh`), the ones used in the worn sessions:
+
+```
+XRT_COMPOSITOR_SCALE_PERCENTAGE=85 U_PACING_APP_PIPELINED=false SLAM_QUAT_NORM_CHECK=1 SLAM_SESSION_ANCHOR_RADIUS_CM=300
+WMR_CAM_TS_MID_EXPOSURE=1 SLAM_PREDICTION_TYPE=2 SLAM_PRED_FREEZE_POSITION=1 SLAM_PRED_POSITION_HORIZON_MS=60
+SLAM_CORRECTION_SPREAD_MS=25 SLAM_CORRECTION_AVG_N=3 VIT_QUEUE_DEPTH=1 WMR_CONSTELLATION_CONTROLLERS=1
+WMR_CONSTELLATION_TRACKER_GRAVITY_GATE_DEG=30 WMR_CONTROLLER_SOLVE_YAW_CORRECT=0.05 WMR_CONSTELLATION_YAW_PRIOR_DEG=60
+WMR_CONSTELLATION_SEED_PRIOR=1 WMR_CONSTELLATION_HOLD_MS=600000 WMR_CONSTELLATION_POS_FILTER=2
+WMR_CONTROLLER_POS_HORIZON_MS=50 WMR_CONTROLLER_POS_CAM_HOLD_MS=30 WMR_CONTROLLER_GRAVITY_PULL=1
+WMR_CONTROLLER_CAM_EXPOSURE_US=2000 WMR_CONTROLLER_CAM_EXPOSURE_FILE=/data/exposure.txt
+```
+
+- `WMR_CONTROLLER_GRAVITY_PULL=1` keeps the hands from freezing or tilting while they move.
+- `WMR_CONTROLLER_POS_CAM_HOLD_MS=30` keeps the position on one camera: less jitter.
+- Controller camera exposure stays at 2000 us. With the light on, 4000 and 6000 us were far worse (room light, not LEDs).
+  `vr.sh` writes `manual 2000` to `<DATA>/exposure.txt`; writing another value there takes effect while running, and
+  `<DATA>/exposure.txt.status` reports exposure, room light, blobs and solves per second of each hand.
+- LED level: leave the power-on one. A controller keeps the last level it was sent until it is power-cycled.
+- Left-hand gyro options: leave them off (on the tested unit they make the axes worse).
+
+**Expected:** `left:` and `right:` name the two controllers, then `READY for the game`. Hold both in front of the headset
+for a moment; Monado's log (`game.log` in the run folder) shows `yaw lock ACQUIRED` for each hand, and the hands follow.
+
+**Not included:** two of the titles below were played with a hand tilt of 50 degrees,
+[`XRIZER_HAND_TILT_FILE`](../patches/xrizer/README.md#hand-pitch) (xrizer patch `0018`); `game.sh` does not pass it to the
+game's container yet. The worn sessions started the title with Proton in the Steam Linux Runtime, not with
+`game.sh`, which has not been run with hands in 6DoF.
 
 ### `game.sh`
 
@@ -158,45 +220,83 @@ socket and cookie, **which is the same as controlling that session**; with `PULS
 microphone of that audio session. **What it cannot:** the network, the headset's and controllers' USB and hidraw
 devices, a Steam client or account, and other host files than the ones listed. It gets its input and poses from Monado.
 
-Proton's log is in `$PREFIX/<appid>/log`; Monado's is `game.log` in the newest run folder under `DATA`. To count late
-frames add `U_PACING_APP_LOG=debug` to `VR_ENV` and count the `Delivered frame ... late` lines; an fps counter showing
-90 does not show them.
+Proton's log is in `$PREFIX/<appid>/log`; Monado's is `game.log` in the newest run folder under `DATA`. The
+`Delivered frame ... late` lines of `U_PACING_APP_LOG=debug` compare with the pacer's estimate; to count lost frames see
+[docs/32](../docs/32-measurement-toolkit.md#late-frames-are-not-lost-frames).
 
 A game started outside a container can use the same socket (`XDG_RUNTIME_DIR` pointing at `IPC`, with access to the
 folder's group); these scripts do not set that up.
 
 ### What works and what does not
 
-Worn, 2026-12-30, Monado `735e29e4e` with `patches/monado` plus three controller commits not yet published here, so
-a build from this repository may behave differently with the controllers. Basalt `805c978`, xrizer with `patches/xrizer`.
+Worn, Monado `735e29e4e` with `patches/monado` (and the controller series for 6DoF), Basalt `805c978`, xrizer, Proton
+Experimental.
 
-- **Controllers:** all buttons, triggers, grips and sticks work on both, with the left and right roles assigned.
-  Unless a line below says otherwise, hands were 3DoF: rotation is tracked, position is estimated. Vibration: the left one vibrated about 5 s after one
-  trigger-1 command, while the hand was also moving; how it stops needs a clean retest.
-- **Aircar (1073390) in the game container** (85 % scale, `U_PACING_APP_PIPELINED=false`): some latency, barely any
-  redraw, position drifts a little over time, otherwise very good. This run used the general tracker profile.
-- **Aircar, earlier runs:** without the dead zone, pacer and scale defaults above, stick drift and
-  strong redraw. With them (100 % scale) and the title's prediction settings, the controllers were judged perfect, with
-  a slight constant lag and redraw.
+**Hands in 6DoF** (one headset, one wearer):
+
+| Title | Result | Hand tilt |
+|---|---|---|
+| I Expect You To Die (587430) | playable with both hands | 50 deg |
+| Propagation VR (1363430) | playable | 50 deg |
+| Blast the Past (943170) | both hands playable | 0 |
+
+Reach by distance, with the figures: [docs/03](../docs/03-controllers.md#reach).
+
+- Hands track up to about 70 % of the arm's length in any direction; slow and medium movement almost perfect.
+- Fast movement loses a hand even close to the headset; it recovers quickly. At 240-400 deg/s a position newer than
+  0.12 s existed 60 % (left) and 48 % (right) of the time, from 3-5 s of data.
+- Open: reach past 65 cm, near hands (an earlier session had 63-90 % solvable at 15-25 cm but 23-52 % kept), fast movement.
+- **Late frames in the log:** the game delivers 90 fps while about 6 of 10 frames are logged as later than the pacer
+  predicted. That is a comparison with an estimate, not a count of lost frames
+  ([how to count them](../docs/32-measurement-toolkit.md#late-frames-are-not-lost-frames)).
+
+**Both modes:**
+
+- All buttons, triggers, grips and sticks work on both controllers, with the left and right roles assigned. Vibration is
+  opt-in (`WMR_BT_HAPTICS=1`, patch `0120`) and not tried on hardware.
+- **Aircar (1073390) in the game container**, 3DoF hands, 85 % scale, `U_PACING_APP_PIPELINED=false`: some latency,
+  barely any redraw, position drifts a little over time, otherwise very good. Without the dead zone, pacer and scale
+  defaults above: stick drift and strong redraw.
 - **The tracker part of Aircar's own recipe** (`docs/80` has the rest): `BASALT_CFG=P2 SLAM_THREADS=6
   WMR_CAM_TS_MID_EXPOSURE=1` in `VR_ENV`.
-  A replay of one short recording (330 frames, none lost) gave p50/p99 of 11.1/16.9 ms for the general profile with 4
-  threads, 12.8/19.7 for P2 with 4 and 10.9/17.4 for P2 with 6. Worn in Aircar with 6 threads: very little delay and
-  redraw, no tracker reset, although 10.5 % of frames were more than 1 ms late.
 - **P2 is not a general setting:** in Propagation VR, with 4 threads, the head position ran away by about 30 m in the
-  first seconds, while the headset was being put on. The general profile with `SLAM_SESSION_ANCHOR_RADIUS_CM=300` was
-  used instead; it reset itself twice in the first seconds and the game was then played.
-- **Hands in 6DoF** (Monado with `patches/monado/unapplied/` and a hold and smoothing change not published yet): worn in
-  a test scene and for about 4 minutes in Propagation VR. Results in `docs/125` §10.
-- **Propagation VR (1363430)**, 90 fps, sound in the headset, game outside a container: at 100 % scale 40.6 % of 16633
-  frames were late, 12.9 % by more than 1 ms, card at 198 W of a 200 W limit. At 85 % scale 6.8 % of 24115 frames were
-  late by more than 1 ms; the wearer saw no redraw but more latency. The two sessions were not identical play, and the
-  second includes minutes with the headset lying still.
+  first seconds, while the headset was being put on. Use the general profile with `SLAM_SESSION_ANCHOR_RADIUS_CM=300`.
+- **Propagation VR (1363430)**, game outside a container, 3DoF hands: at 100 % scale 40.6 % of 16633 frames were late,
+  12.9 % by more than 1 ms (card at 198 W of a 200 W limit); at 85 % scale 6.8 % of 24115 were late by more than 1 ms,
+  with no visible redraw but more latency. The two sessions were not identical play.
 - **Propagation VR does not run in the game container:** without a running Steam client it asks to be started through
   Steam and exits (code 53). We do not work around that check.
-- **USB:** the headset's USB2 branch still re-enumerates (dozens of times in a 6 minute session); audio, panel and
-  tracking recovered each time. In one earlier start the USB3 branch was lost and tracking died; replugging the PC end
-  fixed it.
+- **USB:** the headset's USB2 branch (audio and companion device) drops and comes back, at times every few tens of
+  seconds; the cameras are on a separate USB3 link. Sound: [`headset-audio.sh`](#sound). The lever that worked is
+  replugging the cable at the computer end, same port, same side, after 10 s unplugged; or wired headphones on the
+  computer. If the USB3 branch is lost, tracking dies; replug the same way.
+
+## Sound
+
+`./headset-audio.sh` on the desktop user's session, before the game; it stays in the foreground, so use its own terminal.
+`./headset-audio.sh stop` afterwards. It creates the output `reverb` (give `game.sh` `PULSE=<socket> PULSE_SINK=reverb`)
+and reconnects it to the headset each time the headset's audio device returns. A sound loop of this design brought the
+sound back 0.1-0.2 s after the device (5 of 5); this script is its port and has not been run with the headset. The 2-3 s
+of the USB itself remain. Volume starts at 85 % (`VOL`). It needs `pactl` and `module-alsa-sink` (PulseAudio).
+
+## Bluetooth container
+
+BlueZ for the controllers, apart from the host's: host network, `NET_ADMIN` and `NET_BIND_SERVICE` only,
+`no-new-privileges`, `/dev/uhid`, no host D-Bus. It was not tried next to a host `bluetoothd` on the same adapter: on a
+desktop that runs one, stop it first (`sudo systemctl stop bluetooth`) and start it again after `bluetooth.sh down`
+(these two steps are not tried with these scripts).
+
+```
+docker build -t reverb-bt:1 bluetooth
+bluetooth/bluetooth.sh up          # creates BT_DATA (default /srv/reverb-bt, root only) with sudo; prints "Powered: yes"
+bluetooth/bluetooth.sh pair        # once; waits 300 s
+bluetooth/bluetooth.sh down        # ends it; the adapter is powered off
+```
+
+Pairing: run `pair`, then for each controller switch it off and on and hold the button inside the battery compartment for
+about 3 s (slow LED pulse). `pair.py` finds them by name and pairs in the order that works (`bluetoothctl pair` does
+not). On `BONDED and trusted` switch that controller off and on. The pairing stays in `BT_DATA`, which holds the link keys:
+keep it private. Controllers paired here are no longer paired with the headset's radio.
 
 ## Limits in every step
 
@@ -208,7 +308,7 @@ threads come from `--ulimit rtprio=99`, so `SYS_NICE` is not needed; CPU 0 is le
 
 USB: `/dev/bus/usb` is mounted because the headset re-enumerates. The device rule covers the whole USB major, so
 file permissions do the limiting: a udev rule in `/run` gives group 10099 only `03f0:0580` and `045e:0659`. With
-`CONTROLLERS=1` the controllers add hidraw nodes only, no USB device.
+`CONTROLLERS=1` or `6dof` the controllers add hidraw nodes only, no USB device.
 
 hidraw: the headset's number moves while the service runs (`docs/61`), so passing only the numbers of the moment
 would break the reconnection, and passing a range would hand over whatever lands there. Instead, 16 closed nodes
