@@ -33,7 +33,7 @@ wearer's judgement. Hand tilt is the pitch added to both hands with
 | SUPERHOT VR ([617830](https://steamdb.info/app/617830/)) | 12 | Playable: punches land with a closed fist; passable as a whole | Without patch 0158 punches never register and the game cannot advance | Nothing extra; it uses OpenXR directly, so xrizer and hand tilt are not involved |
 | Propagation VR ([1363430](https://steamdb.info/app/1363430/)) | 8 | Playable: pistol, shotgun, two-handed reload; 272 s recorded at 90 fps | Hard to aim with the arm stretched | A running Steam client, hand tilt 50. See [below](#propagation-vr) |
 | The Lab ([450390](https://steamdb.info/app/450390/)), main program | 11 | Playable at 90 fps | 1 hang and 2 closes on 2026-12-30 before patches 0021 and 0023 | xrizer 0020-0023. Hand tilt 50 (set after the first session, not confirmed worn); with no tilt the hands point too far down |
-| The Lab: Robot Repair | | Starts, about 24 fps | Cause of the low rate unknown | Open |
+| The Lab: Robot Repair | 1.5 | 90 fps, 0.4 % repeated refreshes; goes back to the main program at the end | None in one run | Proton logging must be off: it ran at 24 fps with `PROTON_LOG=1` (`docs/27`). 4 ms pacer margin (`docs/32`) |
 | The Lab: Xortex | | Runs, with a fault | The ship goes back to its origin; cause unknown, patch 0022 did not fix it | Open |
 | The Lab: Secret Shop | | Not tried | | A test |
 | Star Wars: Droid Repair Bay ([726910](https://steamdb.info/app/726910/)) | 5 | Playable; 85-93 fps at 100 % render scale (2176x2160 per eye) | None recorded | Uses OpenXR directly |

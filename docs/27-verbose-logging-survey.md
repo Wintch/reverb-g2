@@ -88,7 +88,8 @@ targeted per-driver var -- not anything from the Steam/Proton/engine side.
 ## Never leave `PROTON_LOG=1` on by default
 
 `+seh,+unwind` print one line per unwound stack frame. Robot Repair (The Lab) walks its own stack all the time: the log
-grew by about 50 MB/s (500,000 lines/s, 7 GB in one round) while the game ran at 24 fps. `container-test/game.sh` and
+grew by about 50 MB/s (500,000 lines/s, 7 GB in one round) and the game ran at 24 fps, with 72.8 % repeated refreshes. Without
+it, and with the 4 ms margin of `docs/32`, it holds 90 fps with 0.2 % (3,627 refreshes). `container-test/game.sh` and
 `scripts/vr-launcher.py` now log only with `GAME_LOG=1`; `GAME_WINEDEBUG` adds channels to debug a crash.
 
 ## One mechanical rule that applies to every var above
