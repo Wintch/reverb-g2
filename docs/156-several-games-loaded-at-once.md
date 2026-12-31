@@ -248,4 +248,5 @@ would have to sleep with the titles frozen, which has not been tried with VR. A 
   measured apart.
 - Freezing for more than about 20 minutes, or through a suspend of the machine, has not been tried.
 - What others do, what the wearer notices, and the limits of these figures: [docs/158](158-changing-games-elsewhere.md).
+- Where the time of a change goes, the black in between, and the memory each waiting game takes: [docs/159](159-where-the-change-of-game-spends-its-time.md).
 - The standby room, the way out of any game and the sound: [docs/157](157-standby-leaving-a-game-and-sound.md).

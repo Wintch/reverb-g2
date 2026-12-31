@@ -89,7 +89,7 @@ and this project produced four confidently wrong conclusions that were all reach
 - **Several games loaded, change between them** (2026-12-31): the next game is loaded while another is played, and the change takes 85 ms on
   average from the order to the first picture of the next one, against 100 to 400 ms for a blink (27 worn changes, 65 to 128 ms). Each game waits where it was
   left, the hands stay where they are. About three titles fit in 8 GB of video memory, and one title took 1.3 to 1.6 s the first time it was shown
-  ([`docs/156`](docs/156-several-games-loaded-at-once.md), compared with other systems in [`docs/158`](docs/158-changing-games-elsewhere.md)).
+  ([`docs/156`](docs/156-several-games-loaded-at-once.md), compared with other systems in [`docs/158`](docs/158-changing-games-elsewhere.md), where its time goes in [`docs/159`](docs/159-where-the-change-of-game-spends-its-time.md)).
 - **Pairing a new controller to the headset radio** still needs Oasis on Windows. Bonding to a
   host Bluetooth adapter works on Linux (`docs/136`, `docs/03`).
 - **Monado pin:** the series stays on `735e29e4e`. Upstream moved, and bumping the pin needs a
