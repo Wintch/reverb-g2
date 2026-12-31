@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:06:07 -0300
+Subject: [PATCH 20/23] overlay: drop removed overlays after releasing the
+ locks
+
+ClearSkyboxOverride dropped the skybox overlays with the overlay lock held. Their
+Drop waits for the device to go idle, while the render thread waits for the same
+lock in get_layers(), called from WaitGetPoses. Seen in The Lab when a level loads:
+the picture freezes and the sound goes on. DestroyOverlay had the same pattern.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/overlay.rs | 18 ++++++++++++------
+ 1 file changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/src/overlay.rs b/src/overlay.rs
+index 528d8fd..464a6f9 100644
+--- a/src/overlay.rs
++++ b/src/overlay.rs
+@@ -155,10 +155,15 @@ impl OverlayMan {
+     }
+ 
+     pub fn clear_skybox(&self) {
+-        let mut overlays = self.overlays.write().unwrap();
+-        self.skybox.write().unwrap().drain(..).for_each(|key| {
+-            overlays.remove(key);
+-        });
++        // Dropping an overlay waits for the device to go idle. That must happen with the locks
++        // released: the render thread needs them in get_layers() before it can submit the work
++        // the device may be waiting for, and both threads would hang.
++        let removed: Vec<_> = {
++            let mut overlays = self.overlays.write().unwrap();
++            let mut skybox = self.skybox.write().unwrap();
++            skybox.drain(..).filter_map(|key| overlays.remove(key)).collect()
++        };
++        drop(removed);
+     }
+ 
+     pub fn get_layers<'a, G: xr::Graphics>(
+@@ -1382,8 +1387,9 @@ impl vr::IVROverlay028_Interface for OverlayMan {
+     fn DestroyOverlay(&self, handle: vr::VROverlayHandle_t) -> vr::EVROverlayError {
+         let key = OverlayKey::from(KeyData::from_ffi(handle));
+ 
+-        let mut overlays = self.overlays.write().unwrap();
+-        if let Some(overlay) = overlays.remove(key) {
++        // The overlay is dropped after the lock is released, see clear_skybox().
++        let removed = self.overlays.write().unwrap().remove(key);
++        if let Some(overlay) = removed {
+             let mut map = self.key_to_overlay.write().unwrap();
+             map.remove(&overlay.key);
+         }
+-- 
+2.47.3
+

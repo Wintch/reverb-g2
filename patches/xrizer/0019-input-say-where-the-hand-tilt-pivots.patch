@@ -1,0 +1,30 @@
+From 9bfbf6e6344587799728bb36905629b61160dd51 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:13:01 -0300
+Subject: [PATCH 19/19] input: say where the hand tilt pivots
+
+The pivot is the grip origin the runtime reports, which is not always the
+palm (the WMR driver reports one pose for grip and aim).
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ src/input/hand_tilt.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/input/hand_tilt.rs b/src/input/hand_tilt.rs
+index 82f1348..50970a8 100644
+--- a/src/input/hand_tilt.rs
++++ b/src/input/hand_tilt.rs
+@@ -3,7 +3,8 @@
+ //!
+ //! A POSITIVE pitch RAISES the tip of the hand (its -Z axis turns up), a negative one lowers
+ //! it. The rotation is about the X axis of the hand's grip pose, the same way for both hands,
+-//! and the whole raw pose (and so the velocities) follows it, pivoting in the palm.
++//! and the whole raw pose (and so the velocities) follows it, pivoting at the grip origin
++//! (the palm only if the driver puts its grip pose there).
+ 
+ use log::info;
+ use std::io::Read;
+-- 
+2.47.3
+

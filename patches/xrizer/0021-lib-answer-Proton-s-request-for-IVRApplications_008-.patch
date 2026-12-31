@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:16:26 -0300
+Subject: [PATCH 21/23] lib: answer Proton's request for IVRApplications_008
+ from the factory
+
+VRClientCoreFactory returned the client core for any name once it existed. Proton
+asks it for IVRApplications_008 when a game starts another program, and then calls
+RegisterSubprocess through the wrong vtable: The Lab closed when changing minigame.
+Unknown names now get a null pointer and an error.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/lib.rs | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/lib.rs b/src/lib.rs
+index eb8ab79..98997ba 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -21,7 +21,7 @@ mod error_dialog;
+ use clientcore::ClientCore;
+ use openvr as vr;
+ use std::ffi::{CStr, c_char, c_void};
+-use std::sync::OnceLock;
++use std::sync::{LazyLock, OnceLock};
+ use std::sync::{
+     Arc,
+     atomic::{AtomicU32, AtomicU64, Ordering},
+@@ -207,6 +207,24 @@ pub unsafe extern "C" fn VRClientCoreFactory(
+ ) -> *mut c_void {
+     let interface = unsafe { CStr::from_ptr(interface_name) };
+ 
++    // Proton also asks this function for IVRApplications_008, to announce a program that the game
++    // starts (The Lab runs each minigame that way). Handing it the client core instead makes it
++    // call through the wrong vtable. Kept for the life of the process, because Proton caches it.
++    static APPLICATIONS: LazyLock<Arc<applications::Applications>> = LazyLock::new(Arc::default);
++    if let Some(get) = <applications::Applications as vr::InterfaceImpl>::get_version(interface) {
++        if let Some(ret) = unsafe { return_code.as_mut() } {
++            *ret = 0;
++        }
++        return get(&APPLICATIONS);
++    }
++    if !interface.to_bytes().starts_with(b"IVRClientCore_") {
++        log::warn!("unknown interface requested from the factory: {interface:?}");
++        if let Some(ret) = unsafe { return_code.as_mut() } {
++            *ret = vr::EVRInitError::Init_InterfaceNotFound as i32;
++        }
++        return std::ptr::null_mut();
++    }
++
+     struct ClientCorePtr(*mut c_void);
+     // SAFETY: Vtables are fine to send across threads.
+     unsafe impl Send for ClientCorePtr {}
+-- 
+2.47.3
+

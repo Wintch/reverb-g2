@@ -1,0 +1,271 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:53:55 -0300
+Subject: [PATCH 22/23] input: keep the hand poses when a game skips
+ UpdateActionState for a frame
+
+With a manifest loaded, a frame without UpdateActionState synced only the legacy
+set. That deactivates every other set, the poses included, and both hands went
+to a zero matrix for that frame: in The Lab a held ship jumped back to its origin.
+Sync for the game only after 90 such frames, and with the pose set.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/input.rs        | 44 +++++++++++++++++----------
+ src/input/legacy.rs | 72 +++++++++++++++++++++++++++++++++++++++++++++
+ src/input/tests.rs  | 68 ++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 168 insertions(+), 16 deletions(-)
+
+diff --git a/src/input.rs b/src/input.rs
+index f8354c0..a3c4b31 100644
+--- a/src/input.rs
++++ b/src/input.rs
+@@ -48,6 +48,9 @@ new_key_type! {
+     struct ActionSetKey;
+ }
+ 
++/// Frames without UpdateActionState after which xrizer syncs for the game (~1 s).
++const GAME_SYNC_TIMEOUT_FRAMES: u32 = 90;
++
+ #[derive(macros::InterfaceImpl)]
+ #[interface = "IVRInput"]
+ #[versions(011, 010, 007, 006, 005, 004)]
+@@ -66,10 +69,10 @@ pub struct Input<C: openxr_data::Compositor> {
+     subaction_paths: SubactionPaths,
+     events: Mutex<VecDeque<InputEvent>>,
+     loading_actions: AtomicBool,
+-    // Set by UpdateActionState whenever it folds the legacy action set into its own
+-    // xrSyncActions call; cleared by frame_start_update the next time it checks it. This
+-    // exists because xrSyncActions is "last write wins" per action set on runtimes that
+-    // reset every attached set not included in a given call (Monado's
++    // WaitGetPoses frames since UpdateActionState last synced (it folds the legacy action set
++    // into its own xrSyncActions call). This exists because xrSyncActions is "last write wins"
++    // per action set on runtimes that reset every attached set not included in a given call
++    // (Monado's
+     // oxr_action_sync_data_with_context does exactly this in its "Reset all action set
+     // attachments" step, unprotected by any lock against a concurrent caller). frame_start_update
+     // runs on the compositor/WaitGetPoses thread, independently of the game's own
+@@ -81,8 +84,9 @@ pub struct Input<C: openxr_data::Compositor> {
+     // instant it lands after the game's own sync. This is what made Aircar (and any other
+     // title that drives its own per-frame UpdateActionState) see is_active=false permanently
+     // once patch 0004 made this sync unconditional. Skip the standalone sync whenever the
+-    // game is already doing it for us.
+-    legacy_synced_by_game: AtomicBool,
++    // game is already doing it for us. A single frame without UpdateActionState is not enough
++    // to tell: games skip some, and a sync in between deactivates their sets and the poses.
++    frames_since_game_sync: AtomicU32,
+     // No dashboard/vrmonitor exists in this reimplementation to provide SteamVR's usual
+     // "hold the menu button to recenter" shortcut, so games without their own in-game
+     // recenter option have no way to fix play-space drift. This adds that shortcut back
+@@ -164,7 +168,7 @@ impl<C: openxr_data::Compositor> Input<C> {
+             subaction_paths,
+             events: Mutex::default(),
+             loading_actions: false.into(),
+-            legacy_synced_by_game: false.into(),
++            frames_since_game_sync: GAME_SYNC_TIMEOUT_FRAMES.into(),
+             system_recenter_hold: Mutex::new(None),
+             system_recenter_fired: false.into(),
+             hand_tilt: Mutex::new(HandTiltFile::from_env()),
+@@ -1175,7 +1179,7 @@ impl<C: openxr_data::Compositor> vr::IVRInput011_Interface for Input<C> {
+             // every attached set not named in a given call.
+             if let Some(legacy) = data.input_data.get_legacy_actions() {
+                 sync_sets.push(xr::ActiveActionSet::new(&legacy.set));
+-                self.legacy_synced_by_game.store(true, Ordering::Relaxed);
++                self.frames_since_game_sync.store(0, Ordering::Relaxed);
+             }
+             self.legacy_state.on_action_sync();
+         }
+@@ -1623,15 +1627,23 @@ impl<C: openxr_data::Compositor> Input<C> {
+             // docs on load_action_manifest's legacy-set attach). load_action_manifest
+             // guarantees the legacy set exists by the time we get here, so this is normally
+             // always `Some`. UpdateActionState folds legacy into its own sync call whenever
+-            // the game is actively driving one this frame (see legacy_synced_by_game's doc
+-            // comment for why a standalone call here is unsafe to do unconditionally) -- only
+-            // fall back to syncing it ourselves when the game hasn't done that for us, e.g. a
+-            // title that loaded a manifest defensively but only ever polls the legacy API.
+-            if !self.legacy_synced_by_game.swap(false, Ordering::Relaxed)
+-                && let Some(legacy) = input_data.get_legacy_actions()
+-            {
++            // the game is actively driving it (see frames_since_game_sync's doc comment for
++            // why a standalone call here is unsafe to do unconditionally) -- only fall back to
++            // syncing it ourselves when the game hasn't done that for us, e.g. a title that
++            // loaded a manifest defensively but only ever polls the legacy API.
++            let game_is_syncing = self
++                .frames_since_game_sync
++                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
++                    (n < GAME_SYNC_TIMEOUT_FRAMES).then(|| n + 1)
++                })
++                .is_ok();
++            if !game_is_syncing && let Some(legacy) = input_data.get_legacy_actions() {
++                // The pose set too, or the hands stop being locatable
+                 data.session
+-                    .sync_actions(&[xr::ActiveActionSet::new(&legacy.set)])
++                    .sync_actions(&[
++                        xr::ActiveActionSet::new(&legacy.set),
++                        xr::ActiveActionSet::new(&input_data.pose_data.get().unwrap().set),
++                    ])
+                     .unwrap();
+                 self.legacy_state.on_action_sync();
+             }
+diff --git a/src/input/legacy.rs b/src/input/legacy.rs
+index c740f69..45b4a5c 100644
+--- a/src/input/legacy.rs
++++ b/src/input/legacy.rs
+@@ -1016,6 +1016,78 @@ mod tests {
+         );
+     }
+ 
++    // A game that loads a manifest and never calls UpdateActionState (or stops calling it) is
++    // synced by xrizer, and that sync must include the hand poses.
++    #[test]
++    fn manifest_without_game_sync_keeps_poses_and_legacy_input() {
++        let mut f = Fixture::new();
++        f.load_actions(c"actions.json");
++        f.set_interaction_profile::<OculusTouch>(fakexr::UserPath::LeftHand);
++        f.set_interaction_profile::<OculusTouch>(fakexr::UserPath::RightHand);
++        let frame = |f: &Fixture, what: &str| {
++            f.input.openxr.poll_events();
++            f.input.frame_start_update();
++            for hand in [Hand::Left, Hand::Right] {
++                let pose = f
++                    .input
++                    .get_controller_pose(hand, Some(vr::ETrackingUniverseOrigin::Seated));
++                assert!(
++                    pose.is_some_and(|p| p.bPoseIsValid),
++                    "{what}: {hand:?} pose invalid"
++                );
++            }
++        };
++        // Connect the controllers
++        for _ in 0..3 {
++            f.input.openxr.poll_events();
++            f.input.frame_start_update();
++        }
++        for hand in [fakexr::UserPath::LeftHand, fakexr::UserPath::RightHand] {
++            fakexr::set_grip(f.raw_session(), hand, xr::Posef::IDENTITY);
++        }
++        for i in 0..3 {
++            frame(&f, &format!("never synced, frame {i}"));
++        }
++
++        let set1 = f.get_action_set_handle(c"/actions/set1");
++        f.sync(vr::VRActiveActionSet_t {
++            ulActionSet: set1,
++            ..Default::default()
++        });
++
++        let action = f
++            .input
++            .openxr
++            .session_data
++            .get()
++            .input_data
++            .get_legacy_actions()
++            .unwrap()
++            .actions
++            .a
++            .as_raw();
++        fakexr::set_action_state(
++            action,
++            fakexr::ActionState::Bool(true),
++            fakexr::UserPath::LeftHand,
++        );
++        for i in 0..200 {
++            frame(&f, &format!("stopped syncing, frame {i}"));
++        }
++
++        let mut state = vr::VRControllerState_t::default();
++        assert!(f.input.get_legacy_controller_state(
++            1,
++            &mut state,
++            std::mem::size_of_val(&state) as u32
++        ));
++        assert_eq!(
++            { state.ulButtonPressed },
++            super::button_mask_from_id(vr::EVRButtonId::A),
++            "legacy input must be synced again once the game stops syncing"
++        );
++    }
++
+     // Regression/behavior test for the Menu/Home short-press pass-through (see
+     // check_system_recenter_hold's doc comment). Drives the post-fired suppression directly
+     // (see the comment inline below) instead of a real sleep or the XRIZER_RECENTER_HOLD_SECS
+diff --git a/src/input/tests.rs b/src/input/tests.rs
+index be8241b..8b4bdf1 100644
+--- a/src/input/tests.rs
++++ b/src/input/tests.rs
+@@ -1145,3 +1145,71 @@ fn hand_tilt_pitches_both_hands_about_the_grip() {
+ 
+     let _ = std::fs::remove_file(&path);
+ }
++
++// Fixture with a manifest loaded and both controllers connected. Grip is identity.
++fn fixture_with_both_hands() -> Fixture {
++    let mut f = Fixture::new();
++    f.load_actions(c"actions.json");
++    f.set_interaction_profile::<Knuckles>(LeftHand);
++    f.set_interaction_profile::<Knuckles>(RightHand);
++    fakexr::set_grip(f.raw_session(), LeftHand, xr::Posef::IDENTITY);
++    fakexr::set_grip(f.raw_session(), RightHand, xr::Posef::IDENTITY);
++    for _ in 0..3 {
++        f.input.openxr.poll_events();
++        f.input.frame_start_update();
++    }
++    f
++}
++
++// What WaitGetPoses does: sync (or not), then fill the pose cache.
++#[track_caller]
++fn wait_get_poses(f: &Fixture, what: &str) {
++    f.input.openxr.poll_events();
++    f.input.frame_start_update();
++    let mut poses = [vr::TrackedDevicePose_t::default(); 3];
++    f.input
++        .get_poses(&mut poses, Some(vr::ETrackingUniverseOrigin::Seated));
++    for hand in [Hand::Left, Hand::Right] {
++        let index = f.input.get_controller_device_index(hand).unwrap();
++        assert!(
++            poses[index as usize].bPoseIsValid,
++            "{what}: {hand:?} pose invalid"
++        );
++    }
++}
++
++// A game may skip UpdateActionState for a frame (e.g. when it updates actions on a fixed
++// timestep). Nothing else may be synced in its place: that deactivates every other set.
++#[test]
++fn frame_without_action_sync_keeps_poses_and_actions() {
++    let mut f = fixture_with_both_hands();
++    let set1 = f.get_action_set_handle(c"/actions/set1");
++    let pose_handle = f.get_action_handle(c"/actions/set1/in/pose");
++    let bool_handle = f.get_action_handle(c"/actions/set1/in/boolact");
++    let left = f.get_input_source_handle(c"/user/hand/left");
++    let right = f.get_input_source_handle(c"/user/hand/right");
++    let boolact = f.get_action::<bool>(bool_handle);
++    fakexr::set_action_state(boolact, fakexr::ActionState::Bool(true), LeftHand);
++    let active = vr::VRActiveActionSet_t {
++        ulActionSet: set1,
++        ..Default::default()
++    };
++    f.sync(active);
++
++    for (frame, game_syncs) in [true, true, false, true, false, false, true]
++        .into_iter()
++        .enumerate()
++    {
++        let what = format!("frame {frame}");
++        wait_get_poses(&f, &what);
++        if game_syncs {
++            f.sync(active);
++        }
++        for hand in [left, right] {
++            let pose = f.get_pose(pose_handle, hand).unwrap();
++            assert!(pose.pose.bPoseIsValid, "{what}: action pose invalid");
++        }
++        let state = f.get_bool_state(bool_handle).unwrap();
++        assert!(state.bActive && state.bState, "{what}: action dropped");
++    }
++}
+-- 
+2.47.3
+

@@ -1,9 +1,10 @@
 # xrizer patches
 
 Patches on top of xrizer `main` @ `6c3e45f4c18b014a7aba87282ee0677306315052` (on
-`github.com/Supreeeme/xrizer`, not on the `The-personified-devil` fork). All 17 apply in order
-(`applies-on-base.txt`, applied by `bootstrap-lab.sh sources`) and `cargo test --lib` passed on
-2026-10-12 (88 tests). Build with `--features static-openxr`. xrizer is the working path for
+`github.com/Supreeeme/xrizer`, not on the `The-personified-devil` fork). All 23 apply in order
+(`applies-on-base.txt`, applied by `bootstrap-lab.sh sources`) and the 96 unit tests of `cargo test --lib` passed on
+2026-12-30. A frame-timing ring test can fail on a loaded computer with "the reader never got to run": that is thread
+scheduling, run it again. Build with `--features static-openxr`. xrizer is the working path for
 SteamVR titles on this rig (`docs/23`, `docs/06`).
 
 | # | What |
@@ -25,17 +26,38 @@ SteamVR titles on this rig (`docs/23`, `docs/06`).
 | 0015 | Frame-timing ring: a full-history reader never gets the slot being written, reads are re-validated |
 | 0016 | The refresh-rate fallback returned seconds (0.011 for 90 Hz); it now returns Hz and assumes 90 until the period is known. A bug in xrizer's base code |
 | 0017 | A bad `XRIZER_RECENTER_HOLD_SECS` no longer panics in `WaitGetPoses` |
+| 0018 | Live hand pitch from the file named by `XRIZER_HAND_TILT_FILE`, unset by default ([below](#hand-pitch)) |
+| 0019 | Comment only: where the hand tilt pivots |
+| 0020 | Removed overlays are dropped after the overlay lock is released. The Lab froze on a scene change, with the sound still playing |
+| 0021 | Proton's request for `IVRApplications_008`, made when a game starts another program, is answered by the factory; unknown names get a null pointer. The Lab closed when it started a minigame |
+| 0022 | Hand poses stay valid when a game with an action manifest skips `UpdateActionState` for a frame. It did **not** fix the ship going back to its origin in The Lab's Xortex |
+| 0023 | The interfaces the older programs of The Lab ask for: `IVRCompositor_013`, `IVRChaperoneSetup_005`, `IVRExtendedDisplay_001`, `IVRSettings_001`, `IVRResources_001`, `IVRTrackedCamera_003` (all but the compositor are minimal) |
 
-0014-0017 come from the 2026-10-12 code review (`docs/147`); they are built and unit-tested
-but not yet tested in a game.
+0014-0017 come from the 2026-10-12 code review (`docs/147`); they are built and unit-tested.
+
+## Hand pitch
+
+If a game's hands point too low or too high, set `XRIZER_HAND_TILT_FILE` to a file with lines of
+`<Steam app id or default> <pitch degrees>`:
+
+```
+default 0
+587430 50
+```
+
+A positive pitch raises the hand, the same for both hands, clamped to +/-120. The line of the app id
+wins over `default`. The file is re-read while the game runs. The pivot is the grip pose the runtime
+reports, which the WMR driver does not separate from the aim pose.
+
+Worn values: 50 for I Expect You To Die (587430) and Propagation VR (1363430), 0 for Blast the Past
+(943170).
 
 ## Titles with open xrizer problems (root causes found, not patched)
 
 - **War Robots VR** waited on a "put on your VR helmet" prompt because presence was stubbed.
   0003 and Monado 0075 address it; confirm per title.
-- **Poly Runner VR** retries an `IVRCompositor_013` request forever. That interface version
-  never existed in any published OpenVR header (012 jumps to 014), so there is nothing to shim.
-  The cause of the stuck retry loop is unknown.
+- **Poly Runner VR** retried an `IVRCompositor_013` request forever. 0023 adds that interface (header of OpenVR 0.9.18);
+  the title has not been tried again.
 - **Water Bears VR** recreates its swapchain every frame (`compositor.rs`, "recreating
   swapchain"), so `is_usable_swapchain()` never accepts what the game submits. Probably a
   per-eye bounds mismatch in `swapchain_info_for_texture`. Not root-caused further.

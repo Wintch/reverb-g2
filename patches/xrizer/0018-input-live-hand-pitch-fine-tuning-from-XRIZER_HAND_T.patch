@@ -1,0 +1,394 @@
+From 2ae7851deebb67a6b698e038f1adcb74d63372e9 Mon Sep 17 00:00:00 2001
+From: Wintch <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 16:07:37 -0300
+Subject: [PATCH 18/19] input: live hand pitch fine-tuning from
+ XRIZER_HAND_TILT_FILE
+
+The file holds "<steam app id or default> <pitch degrees>" lines and is
+re-read every 30 frames. A positive pitch raises the hand, about the X axis
+of the grip pose, for both hands; the raw space carries it, so position,
+orientation, velocities and the estimated skeleton follow. Clamped to
++/-120 degrees. Unset, nothing changes.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+---
+ src/input.rs           |  46 +++++++++----
+ src/input/hand_tilt.rs | 142 +++++++++++++++++++++++++++++++++++++++++
+ src/input/tests.rs     |  58 ++++++++++++++++-
+ 3 files changed, 234 insertions(+), 12 deletions(-)
+ create mode 100644 src/input/hand_tilt.rs
+
+diff --git a/src/input.rs b/src/input.rs
+index 07581ff..f8354c0 100644
+--- a/src/input.rs
++++ b/src/input.rs
+@@ -1,6 +1,7 @@
+ mod action_manifest;
+ mod custom_bindings;
+ mod devices;
++mod hand_tilt;
+ mod legacy;
+ mod profiles;
+ mod skeletal;
+@@ -12,6 +13,7 @@ pub use devices::TrackedDeviceType;
+ pub use profiles::InteractionProfile;
+ 
+ use devices::{SubactionPaths, TrackedDevice, TrackedDeviceList};
++use hand_tilt::HandTiltFile;
+ use skeletal::FingerState;
+ use skeletal::SkeletalInputActionData;
+ 
+@@ -23,7 +25,7 @@ use crate::{
+     tracy_span,
+ };
+ use custom_bindings::{BoolBindingData, GrabActions};
+-use glam::Quat;
++use glam::{Mat4, Quat};
+ use legacy::LegacyActionData;
+ use log::{debug, info, trace, warn};
+ use openvr as vr;
+@@ -35,6 +37,7 @@ use std::mem::ManuallyDrop;
+ use std::ops::Deref;
+ use std::path::PathBuf;
+ use std::sync::atomic::AtomicBool;
++use std::sync::atomic::AtomicU32;
+ use std::sync::atomic::Ordering;
+ use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard};
+ use std::time::Instant;
+@@ -87,6 +90,7 @@ pub struct Input<C: openxr_data::Compositor> {
+     // (see input/legacy.rs::check_system_recenter_hold).
+     system_recenter_hold: Mutex<Option<Instant>>,
+     system_recenter_fired: AtomicBool,
++    hand_tilt: Mutex<HandTiltFile>,
+ }
+ 
+ struct InputEvent {
+@@ -163,6 +167,7 @@ impl<C: openxr_data::Compositor> Input<C> {
+             legacy_synced_by_game: false.into(),
+             system_recenter_hold: Mutex::new(None),
+             system_recenter_fired: false.into(),
++            hand_tilt: Mutex::new(HandTiltFile::from_env()),
+         }
+     }
+ 
+@@ -1583,6 +1588,9 @@ impl<C: openxr_data::Compositor> Input<C> {
+     pub fn frame_start_update(&self) {
+         tracy_span!();
+         let data = self.openxr.session_data.get();
++        if let Some(pose_data) = data.input_data.pose_data.get() {
++            pose_data.set_tilt(self.hand_tilt.lock().unwrap().poll());
++        }
+         let devices = data.input_data.devices.read().unwrap();
+ 
+         for device in devices.iter() {
+@@ -1823,6 +1831,8 @@ struct PoseData {
+     grip: xr::Action<xr::Posef>,
+     left_space: HandSpace,
+     right_space: HandSpace,
++    /// Extra hand pitch in degrees (f32 bits), see [`hand_tilt`].
++    tilt: AtomicU32,
+ }
+ 
+ impl PoseData {
+@@ -1836,6 +1846,7 @@ impl PoseData {
+         Self {
+             set,
+             grip,
++            tilt: AtomicU32::new(0.0_f32.to_bits()),
+             left_space: HandSpace {
+                 hand: Hand::Left,
+                 hand_path: left_path,
+@@ -1852,6 +1863,12 @@ impl PoseData {
+         self.left_space.reset_raw();
+         self.right_space.reset_raw();
+     }
++    fn set_tilt(&self, degrees: f32) {
++        if self.tilt.swap(degrees.to_bits(), Ordering::Relaxed) != degrees.to_bits() {
++            // The raw spaces carry the tilt: recreate them
++            self.reset_spaces();
++        }
++    }
+ }
+ 
+ struct HandSpace {
+@@ -1878,19 +1895,28 @@ impl HandSpace {
+         session_data: &SessionData,
+         pose_data: &PoseData,
+     ) -> Option<SpaceReadGuard<'_>> {
+-        {
+-            let raw = self.raw.read().unwrap();
+-            if raw.is_some() {
+-                return Some(SpaceReadGuard(raw));
++        // A loop, as another thread may reset the space between creating and reading it
++        loop {
++            {
++                let raw = self.raw.read().unwrap();
++                if raw.is_some() {
++                    return Some(SpaceReadGuard(raw));
++                }
+             }
+-        }
+-        {
++
+             let Some(profile) = hand_profile.as_ref() else {
+                 trace!("no hand profile, no raw space will be created");
+                 return None;
+             };
+ 
+-            let offset = profile.hand_offset(self.hand);
++            // Locked before reading the tilt, so that a change cannot leave a stale space
++            let mut raw = self.raw.write().unwrap();
++            let mut offset = profile.hand_offset(self.hand);
++            let tilt = f32::from_bits(pose_data.tilt.load(Ordering::Relaxed));
++            if tilt != 0.0 {
++                // About the grip pose's X axis: raw = grip * tilt * offset
++                offset = Mat4::from_rotation_x(tilt.to_radians()) * offset;
++            }
+             let translation = offset.w_axis.truncate();
+             let rotation = Quat::from_mat4(&offset);
+ 
+@@ -1908,15 +1934,13 @@ impl HandSpace {
+                 },
+             };
+ 
+-            *self.raw.write().unwrap() = Some(
++            *raw = Some(
+                 pose_data
+                     .grip
+                     .create_space(&session_data.session, self.hand_path, offset_pose)
+                     .unwrap(),
+             );
+         }
+-
+-        Some(SpaceReadGuard(self.raw.read().unwrap()))
+     }
+ 
+     pub fn reset_raw(&self) {
+diff --git a/src/input/hand_tilt.rs b/src/input/hand_tilt.rs
+new file mode 100644
+index 0000000..82f1348
+--- /dev/null
++++ b/src/input/hand_tilt.rs
+@@ -0,0 +1,142 @@
++//! Live fine-tuning of the hand pitch: `XRIZER_HAND_TILT_FILE` names a file with lines
++//! `<steam app id or default> <pitch degrees>`, re-read about three times a second.
++//!
++//! A POSITIVE pitch RAISES the tip of the hand (its -Z axis turns up), a negative one lowers
++//! it. The rotation is about the X axis of the hand's grip pose, the same way for both hands,
++//! and the whole raw pose (and so the velocities) follows it, pivoting in the palm.
++
++use log::info;
++use std::io::Read;
++use std::path::{Path, PathBuf};
++
++const ENV_VAR: &str = "XRIZER_HAND_TILT_FILE";
++const POLL_FRAMES: u32 = 30;
++const LIMIT_DEGREES: f32 = 120.0;
++const MAX_FILE_BYTES: u64 = 4096;
++
++pub(super) struct HandTiltFile {
++    path: Option<PathBuf>,
++    app_id: Option<String>,
++    frame: u32,
++    degrees: f32,
++}
++
++impl HandTiltFile {
++    pub fn from_env() -> Self {
++        let app_id = ["SteamAppId", "SteamGameId"]
++            .iter()
++            .find_map(|var| std::env::var(var).ok().filter(|id| !id.is_empty()));
++        Self::new(std::env::var_os(ENV_VAR).map(PathBuf::from), app_id)
++    }
++
++    pub fn new(path: Option<PathBuf>, app_id: Option<String>) -> Self {
++        Self {
++            path,
++            app_id,
++            frame: 0,
++            degrees: 0.0,
++        }
++    }
++
++    /// Call once per frame. Returns the pitch to apply, in degrees.
++    pub fn poll(&mut self) -> f32 {
++        let Some(path) = &self.path else {
++            return 0.0;
++        };
++        let due = self.frame == 0;
++        self.frame = (self.frame + 1) % POLL_FRAMES;
++        if due {
++            let degrees = parse(&read(path), self.app_id.as_deref()).unwrap_or(0.0);
++            if degrees != self.degrees {
++                info!("hand tilt: {degrees} deg (positive raises the hand)");
++                self.degrees = degrees;
++            }
++        }
++        self.degrees
++    }
++}
++
++/// Empty if the file is missing, unreadable or not a regular file (a FIFO would block).
++fn read(path: &Path) -> String {
++    let mut bytes = Vec::new();
++    if std::fs::metadata(path).is_ok_and(|m| m.is_file())
++        && let Ok(file) = std::fs::File::open(path)
++        && file.take(MAX_FILE_BYTES).read_to_end(&mut bytes).is_err()
++    {
++        bytes.clear();
++    }
++    String::from_utf8_lossy(&bytes).into_owned()
++}
++
++/// The line for `app_id` wins over `default`; among equals the last one wins. Lines that are
++/// not exactly a key and a finite number are ignored.
++fn parse(text: &str, app_id: Option<&str>) -> Option<f32> {
++    let mut default = None;
++    let mut own = None;
++    for line in text.lines() {
++        let mut words = line.split_whitespace();
++        let (Some(key), Some(value), None) = (words.next(), words.next(), words.next()) else {
++            continue;
++        };
++        let Some(value) = value.parse::<f32>().ok().filter(|v| v.is_finite()) else {
++            continue;
++        };
++        let value = value.clamp(-LIMIT_DEGREES, LIMIT_DEGREES);
++        if key == "default" {
++            default = Some(value);
++        } else if Some(key) == app_id {
++            own = Some(value);
++        }
++    }
++    own.or(default)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn app_line_wins_over_default() {
++        let text = "1363430 35\ndefault -10\n";
++        assert_eq!(parse(text, Some("1363430")), Some(35.0));
++        assert_eq!(parse(text, Some("1073390")), Some(-10.0));
++        assert_eq!(parse(text, None), Some(-10.0));
++        assert_eq!(parse("1363430 35\n", Some("1")), None);
++        assert_eq!(parse("default 1\ndefault 2", None), Some(2.0));
++    }
++
++    #[test]
++    fn bad_lines_are_ignored_and_values_clamped() {
++        let text = "\ndefault\ndefault x\ndefault nan\ndefault inf\ndefault 1 2\n# 3\n\u{fffd}\n";
++        assert_eq!(parse(text, None), None);
++        assert_eq!(parse("default 5\ndefault junk\n", None), Some(5.0));
++        assert_eq!(parse("default 500", None), Some(120.0));
++        assert_eq!(parse("default -500", None), Some(-120.0));
++        assert_eq!(parse("  default\t12.5\r\n", None), Some(12.5));
++    }
++
++    #[test]
++    fn polls_at_a_low_rate_and_survives_a_missing_file() {
++        let path = std::env::temp_dir().join(format!("xrizer-tilt-poll-{}", std::process::id()));
++        let _ = std::fs::remove_file(&path);
++        let mut tilt = HandTiltFile::new(Some(path.clone()), None);
++        assert_eq!(tilt.poll(), 0.0);
++
++        std::fs::write(&path, "default 20\n").unwrap();
++        for _ in 1..POLL_FRAMES {
++            assert_eq!(tilt.poll(), 0.0);
++        }
++        assert_eq!(tilt.poll(), 20.0);
++
++        std::fs::remove_file(&path).unwrap();
++        for _ in 1..POLL_FRAMES {
++            assert_eq!(tilt.poll(), 20.0);
++        }
++        assert_eq!(tilt.poll(), 0.0);
++    }
++
++    #[test]
++    fn unset_is_no_tilt() {
++        assert_eq!(HandTiltFile::new(None, None).poll(), 0.0);
++    }
++}
+diff --git a/src/input/tests.rs b/src/input/tests.rs
+index 0dbb732..be8241b 100644
+--- a/src/input/tests.rs
++++ b/src/input/tests.rs
+@@ -1,3 +1,4 @@
++use super::hand_tilt::HandTiltFile;
+ use super::{
+     ActionData, Input, InteractionProfile,
+     profiles::{
+@@ -11,7 +12,7 @@ use crate::{
+     vr::{self, IVRInput010_Interface},
+ };
+ use fakexr::UserPath::*;
+-use glam::{Mat4, Quat};
++use glam::{Mat4, Quat, Vec3};
+ use openxr as xr;
+ use slotmap::KeyData;
+ use std::collections::HashSet;
+@@ -1089,3 +1090,58 @@ fn load_actions_race() {
+     let res = f.get_bool_state(boolact);
+     assert!(res.is_ok(), "{res:?}");
+ }
++
++#[test]
++fn hand_tilt_pitches_both_hands_about_the_grip() {
++    let mut f = Fixture::new();
++    f.load_actions(c"actions.json");
++    f.set_interaction_profile::<OculusTouch>(LeftHand);
++    f.set_interaction_profile::<OculusTouch>(RightHand);
++    let session = f.input.openxr.session_data.get().session.as_raw();
++    fakexr::set_grip(session, LeftHand, xr::Posef::IDENTITY);
++    fakexr::set_grip(session, RightHand, xr::Posef::IDENTITY);
++    let set1 = f.get_action_set_handle(c"/actions/set1");
++
++    let path = std::env::temp_dir().join(format!("xrizer-tilt-pose-{}", std::process::id()));
++    std::fs::write(&path, "default 30\n").unwrap();
++
++    let pose = |f: &mut Fixture, hand| {
++        f.input.openxr.poll_events();
++        f.input.frame_start_update();
++        f.sync(vr::VRActiveActionSet_t {
++            ulActionSet: set1,
++            ..Default::default()
++        });
++        let pose = f
++            .input
++            .get_controller_pose(hand, Some(vr::ETrackingUniverseOrigin::Seated))
++            .unwrap();
++        assert!(pose.bPoseIsValid);
++        let m = pose.mDeviceToAbsoluteTracking.m;
++        // -Z axis (where the hand points) and position
++        (
++            Vec3::new(-m[0][2], -m[1][2], -m[2][2]),
++            Vec3::new(m[0][3], m[1][3], m[2][3]),
++        )
++    };
++
++    for hand in [Hand::Left, Hand::Right] {
++        *f.input.hand_tilt.lock().unwrap() = HandTiltFile::new(None, None);
++        let (forward, position) = pose(&mut f, hand);
++        let offset = OculusTouch::offset_grip_pose(hand);
++        assert!(position.abs_diff_eq(offset.w_axis.truncate(), 1e-5));
++
++        *f.input.hand_tilt.lock().unwrap() = HandTiltFile::new(Some(path.clone()), None);
++        let (tilted_forward, tilted_position) = pose(&mut f, hand);
++        let tilt = Quat::from_rotation_x(30_f32.to_radians());
++        assert!(tilted_forward.abs_diff_eq(tilt * forward, 1e-5), "{hand:?}");
++        assert!(
++            tilted_position.abs_diff_eq(tilt * position, 1e-5),
++            "{hand:?}"
++        );
++        // Positive raises
++        assert!(tilted_forward.y > forward.y + 0.4, "{hand:?}");
++    }
++
++    let _ = std::fs::remove_file(&path);
++}
+-- 
+2.47.3
+
