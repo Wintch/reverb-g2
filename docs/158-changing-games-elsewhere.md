@@ -1,11 +1,11 @@
 # 158 — Changing games: this project and others (2026-12-31)
 
-Purpose: say what is and is not special about the quick change of [156](156-several-games-loaded-at-once.md), with sources. For: whoever writes
-about it. Status: our own column is measured; the others come from the press and project pages, read on 2026-12-31, and were not measured by us.
+Purpose: say what is and is not special about the quick change of [156](156-several-games-loaded-at-once.md), with sources. For: whoever compares
+it with what they already use. Status: our own column is measured; the others come from the press and project pages, read on 2026-12-31, and were not measured by us.
 
 | Where | What happens when you change games | Time |
 |---|---|---|
-| **This project**, next game already loaded | the next one is shown; the one you leave is frozen where it was, or hidden | 33-89 ms, median 45, 11 changes worn. In a second round, 33-78 ms in seven of nine; the other two, to one title, 1.3-1.5 s. In a third and a fourth, 38 changes, 33-89 ms. Counted from the order and not from the last picture: 85 ms on average ([156](156-several-games-loaded-at-once.md#where-the-time-goes-2026-12-31)) |
+| **This project**, next game already loaded | the next one is shown; the one you leave is frozen where it was, or hidden | 33-89 ms without a new picture, in [six worn rounds](156-several-games-loaded-at-once.md#the-worn-rounds-all-on-2026-12-31-one-wearer); one title took 1.3-1.5 s the first time it was shown. From the order to the new picture: [85 ms on average](156-several-games-loaded-at-once.md#where-the-time-goes-2026-12-31) |
 | This project, preparing the next game behind | files read into memory, then the game opens | 18-22 s, three titles |
 | Oasis + SteamVR on Linux, same headset | one game closes, the next opens | **not measured as a change.** From our logs of 2026-10-03: 11-19 s from the start of the process until the game reaches the SteamVR compositor (7 starts, 5 titles), on another PC, without closing the previous game |
 | Windows, same headset | | no measurement of ours found |
@@ -13,7 +13,7 @@ about it. Status: our own column is measured; the others come from the press and
 | PlayStation 5 | [one game open at a time](https://screenrant.com/how-ps5s-switcher-is-different-from-xbox-series-xs-quick-resume/); the other one is closed | one game's start: [4 to 11 s](https://www.resetera.com/threads/ps5-loading-times-round-up-cold-boot-resume-next-gen-games.320380/), depending on who timed it |
 | GeForce NOW, Xbox Cloud Gaming | | no timed change found, so no figure here |
 
-## What must be said next to the 45 ms
+## Limits of these figures
 
 - **The next game has to be loaded already.** The time was not removed: it was moved to while you play. It costs video memory (about three
   titles on 8 GB) and, while it loads, some repeated pictures in the game in use.
@@ -26,16 +26,17 @@ about it. Status: our own column is measured; the others come from the press and
   [Nyrna](https://github.com/Merrit/nyrna) freezes programs on Linux and Windows. Neither gives the memory back. [Deep Pause](https://steamdeckhq.com/news/deep-pause-give-steam-deck-quick-resume/)
   promises to, and was not public in October 2026.
 - **Showing one of several OpenXR apps is not new** either: it is Monado's own `monado-ctl -p`.
-- In VR, we searched and found nobody who keeps several games loaded, freezes them and changes between them like this. That is a search, not a
-  proof: write "we have not found another", never "the first".
+- In VR, we searched and found no other project that keeps several games loaded, freezes them and changes between them like this. That is a search,
+  not a proof.
 
 ## What the wearer notices
 
 - A short black blink, and nothing else, in the wearer's own words. In a recording of ours (not published) the first picture of Interkosmos is black.
-- **The position does not reset.** One tracker serves every game. No change of game recentres the view by itself. Over the 16 worn changes the largest step between two position
+- **The position does not reset.** One tracker serves every game. No change of game recentres the view by itself. Over the 16 changes of the
+  ["three frozen" round](156-several-games-loaded-at-once.md#freezing-the-title-you-leave) (5 minutes) the largest step between two position
   readings (30 per second) was 1 cm, inside the wearer's normal movement. But each game puts the player at its own place and height.
-  Apart from the changes, the wearer pressed the recentre button six times in those five minutes; whether because of that or of slow drift is not known.
-- In the second after the change, 9 of the 11 recorded changes gave 84 to 91 new pictures; one gave 81. The other one, the first time I Expect You To
+  Apart from the changes, the wearer pressed the recentre button six times in that round; whether because of that or of slow drift is not known.
+- In the second after the change, 9 of the 11 changes of the "six titles" round gave 84 to 91 new pictures; one gave 81. The other one, the first time I Expect You To
   Die appeared, stopped for almost a second more.
 
 ## What it is good for

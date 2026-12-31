@@ -1,4 +1,4 @@
-# 156 — Several games loaded at once: changing title in less than a tenth of a second (2026-12-31)
+# 156 — Several games loaded at once: changing title in about a tenth of a second (2026-12-31)
 
 Purpose: change from one VR game to another without waiting, and without the game in use losing frames. For: whoever runs
 several titles in a row on Monado, and whoever maintains patches 0161 and 0162. Status: works in the lab, on one machine and with
@@ -19,7 +19,20 @@ Measured on 2026-12-30 (RTX 3060 Ti 8 GB at a 200 W limit, Ryzen 5 5600X, 24 GB 
 | The same, with the next title's Wine prefix already up | 5.1 s (SUPERHOT VR), 8.8 s (Interkosmos), 7.2 s (Blast the Past); one run each | the same |
 | **Both titles loaded, patch 0161** | **33-44 ms** between the last refresh of one and the first of the other (9 changes) | the same, and each game where it was left |
 
-## A round of six titles, worn (2026-12-31)
+## The worn rounds (all on 2026-12-31, one wearer)
+
+These names are used in this document and in [docs/158](158-changing-games-elsewhere.md). Gap = time without a new picture.
+
+| Round | Titles | Changes measured | Gap |
+|---|---|---|---|
+| **six titles** (12 min) | Blast the Past, SUPERHOT VR, I Expect You To Die, Interkosmos, Droid Repair Bay, Propagation VR; two loaded at a time | 11 | 33-89 ms, median 45 |
+| **three frozen** (5 min) | SUPERHOT VR, Interkosmos, I Expect You To Die, all loaded | 16 | 33-56 ms, median 44 |
+| **five titles** | the six without Propagation VR | 9 | 33-78 ms in seven; 1.3 and 1.5 s to [I Expect You To Die](#one-title-that-is-slow-the-first-time) |
+| **with Propagation VR** (10 min) | SUPERHOT VR, Propagation VR, Interkosmos | 17 | 33-56 ms, median 44 |
+| **with `0162`** (8.5 min) | the same three | 21 | 33-89 ms, median 45 |
+| **two titles** (4 min) | SUPERHOT VR, Propagation VR, with `0162` | 11 | 33-67 ms, median 44 |
+
+## The six-title round
 
 One wearer, 12 minutes, six titles, each visited twice: Blast the Past, SUPERHOT VR, I Expect You To Die, Interkosmos, Droid Repair Bay and
 Propagation VR. Only the title in use and the next one were loaded: after each change the old one was closed and the next opened behind.
@@ -116,7 +129,7 @@ First tried with nobody wearing the headset:
 | **Propagation VR (Unreal 4.24)** | **closed when resumed** after about 10 s, with a Direct3D device error (`887A0007`): use `IPC_PAUSE_HIDDEN_APP`, see [below](#a-title-that-cannot-be-frozen-0162) |
 | Blast the Past, Droid Repair Bay | not tried |
 
-**Then worn, on 2026-12-31**, for about 5 minutes: SUPERHOT VR, Interkosmos and I Expect You To Die, all loaded and two of them frozen, five
+**Then worn, the "three frozen" round**, for about 5 minutes: SUPERHOT VR, Interkosmos and I Expect You To Die, all loaded and two of them frozen, five
 times round. The wearer's verdict: everything worked well.
 
 | Measured, worn | Value |
@@ -127,7 +140,7 @@ times round. The wearer's verdict: everything worked well.
 | Repeated refreshes | SUPERHOT VR 2.8 %, Interkosmos 2.8 %, I Expect You To Die 0.4 % |
 | Holes of more than 100 ms | none |
 
-Nothing was loading in those minutes, which is the difference with the round above: once every title of a round is open, changing costs the title
+Nothing was loading in those minutes, which is the difference with the six-title round: once every title of a round is open, changing costs the title
 in use nothing measurable. The price is video memory, about three titles on an 8 GB card.
 
 In the table of the tests with nobody wearing it, "resumed" means that the process and its OpenXR session went on and it was shown; nobody looked at the picture. The three together, with a
@@ -136,12 +149,12 @@ small OpenXR scene, used 5.4 GB of video memory. A frozen title is lost when it 
 ### Which frozen title is closed when memory runs out (2026-12-31)
 
 Five titles do not fit in 8 GB; about three do. The first rule closed the one frozen longest. In a round, that is the one that comes back
-soonest, so almost every game started from zero: in a worn round of ten changes, that happened six times. The rule now closes **the one
+soonest, so almost every game started from zero: in the "five titles" round that happened in six of its ten changes (the first one, into the first title, is not in the table). The rule now closes **the one
 whose turn is furthest away**, and asks for the memory each title really takes (1.2 to 2.5 GB) instead of 2.6 GB for all of them.
 The same round was repeated with nobody wearing the headset: SUPERHOT VR stayed open through both laps, and its two returns took 33 and 44 ms.
 With five titles, the others still start from their own save when their turn comes. A round of three keeps them all.
 
-**Then worn**, for 10 minutes: SUPERHOT VR, Propagation VR, SUPERHOT VR again, Interkosmos. Seventeen changes, 33 to 56 ms, median 44 ms; no title was
+**Then worn, the round "with Propagation VR"**, for 10 minutes: SUPERHOT VR, Propagation VR, SUPERHOT VR again, Interkosmos. Seventeen changes, 33 to 56 ms, median 44 ms; no title was
 closed for memory. The wearer found it fluid. The records also show a cost: Propagation VR cannot be frozen, and hidden behind the others
 it still uses the card. In three of the five returns from it to SUPERHOT VR the picture hardly moved for the first second (4 to 6 new frames of 91), and SUPERHOT VR
 repeated 11 to 20 % of its refreshes, against 2.8 % when the others were frozen. Video memory was nearly full too (7.7 of 8 GB), so which of the two matters is not known.
@@ -168,7 +181,7 @@ on the way, each from a failed test:
 | New frames in the first second of that return | 16 to 25 of 90 in three of five (worn) | 84 and 87 of 90 |
 | Still open after | the whole round | 2 min 48 s hidden, shown again in 56 ms |
 
-**Then worn** (2026-12-31, 8.5 minutes, SUPERHOT VR, Propagation VR, SUPERHOT VR, Interkosmos, about five times round): 21 changes, 33 to 89 ms without a new
+**Then worn, the round "with `0162`"** (8.5 minutes, SUPERHOT VR, Propagation VR, SUPERHOT VR, Interkosmos, about five times round): 21 changes, 33 to 89 ms without a new
 picture, median 45 ms, and no title closed or loaded again. Hidden, Propagation VR made at most 5 frames per visit elsewhere. The five returns from it to
 SUPERHOT VR showed 65 to 89 new frames of 90 in the first second. SUPERHOT VR repeated 4 to 16 % of its refreshes, less than before but more than with
 nobody wearing it; why is not known.
@@ -177,7 +190,8 @@ A frame per minute still moves the game a little: one step, however long the pau
 
 ### Where the time goes (2026-12-31)
 
-Counted from the moment the round decides to change, average of 27 worn changes to a title that was frozen, in three rounds (65 to 128 ms, half of
+Counted from the moment the round decides to change, average of 27 worn changes to a title that was frozen, in the rounds "five titles", "with Propagation VR"
+and "with `0162`" (65 to 128 ms, half of
 them 82 ms or less). The button is not included: it waits 0.6 s to see whether it is pressed again. The times are Monado's own frame records
 (`XRT_METRICS_FILE`) set against the log of our script that asks for the change
 (not published).
@@ -194,15 +208,15 @@ them 82 ms or less). The button is not included: it waits 0.6 s to see whether i
 The previous title stays on the display during the first part, which is why the gap without a new picture is shorter, 49 ms on average. The largest part is
 starting a program to send one message: a connection that stays open would save most of it. The last step ends at the predicted display time, not
 measured on the panels. Titles that waited hidden took 73 ms on average (18 changes, 48 to 96 ms), I Expect You To Die apart.
-The first two rounds alone, 13 changes, gave 79 ms (65 to 89). For comparison, a blink of the eye takes
+The later "two titles" round gave 67 ms for its 5 changes to a frozen title (50 to 78) and 74 ms for the 6 to a hidden one. For comparison, a blink of the eye takes
 [100 to 400 ms](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=100706).
 
-**The hands come along.** The controllers are tracked by Monado, not by the title, so the hands are where they were when the next title appears. In the recorded
-changes between SUPERHOT VR and Propagation VR both hands are in the same place 0.07 s later. Interkosmos shows its hands about 0.3 s after its first picture.
+**The hands come along.** The controllers are tracked by Monado, not by the title, so the hands are where they were when the next title appears. In the
+"two titles" round, recorded for this, both hands were in the same place before and after in the ten changes that were compared by eye. Interkosmos shows its hands about 0.3 s after its first picture.
 
 ### One title that is slow the first time
 
-I Expect You To Die took 1.3 to 1.6 s to show its first picture, three times out of three, and only the first time it is shown. Waiting 10 s more
+I Expect You To Die took 1.3 to 1.6 s to show its first picture, three times out of three, and only the first time it is shown after being loaded. Waiting 10 s more
 before the change did not help. When it becomes visible it makes its swapchains again, so it seems to finish loading only then (not proven).
 To try: keep the previous game on screen until the new one has delivered a picture.
 
@@ -223,7 +237,8 @@ would have to sleep with the titles frozen, which has not been tried with VR. A 
 - `0162` was tried worn with one title that needs it, Propagation VR.
 - The picture changes at once, without a fade.
 - Nothing knows yet when a title has passed its logos and reached the menu.
-- Closing one of the loaded titles while playing another was not measured.
+- Closing a title costs the one in use repeated refreshes (8.8 % while it closes and settles, in the six-title round). Closing one that is frozen was not
+  measured apart.
 - Freezing for more than about 20 minutes, or through a suspend of the machine, has not been tried.
-- What others do, what the wearer notices, and what may be claimed: [docs/158](158-changing-games-elsewhere.md).
+- What others do, what the wearer notices, and the limits of these figures: [docs/158](158-changing-games-elsewhere.md).
 - The standby room, the way out of any game and the sound: [docs/157](157-standby-leaving-a-game-and-sound.md).

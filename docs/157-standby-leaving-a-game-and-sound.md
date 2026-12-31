@@ -57,8 +57,9 @@ chain (`reverb`, where the games play, and `reverb_usb`, the headset) had come b
 
 With both at 15 % the loss doubles, about 99 dB: silence. After the fix a test tone reached both outputs at the same level (-25.0 dB).
 
-**Fix:** set the volume only in the headset's own card, and hold both outputs at 100 %, checking again after each reconnection and only with
-the card turned down, so that a correction never arrives as a blast. Check it with `pactl get-sink-volume reverb` and `reverb_usb`.
+**Fix, in this order:** headset off the head; the headset's own card turned down; then both outputs to 100 % (`pactl set-sink-volume reverb 100%`, the
+same for `reverb_usb`); then the card up slowly, to 80 % at most. From there on the volume is set only in the card. After each reconnection the
+outputs are checked again, always with the card down first, so that a correction never arrives as a blast.
 
 A silent game is not always a fault: Interkosmos and I Expect You To Die play nothing on their first screen until a button is pressed.
 [`container-test/headset-audio.sh`](../container-test/headset-audio.sh) does not hold the volumes yet.
