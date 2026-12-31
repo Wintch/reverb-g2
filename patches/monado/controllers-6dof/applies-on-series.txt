@@ -85,3 +85,5 @@
 0158-d-wmr-Report-the-controller-s-linear-velocity.patch
 0159-d-wmr-Give-the-controller-s-angular-velocity-in-worl.patch
 0160-d-wmr-Open-the-sensors-again-when-the-headset-drops-.patch
+0161-ipc-server-Let-a-new-app-wait-behind-the-one-in-use.patch
+0162-ipc-server-Pause-an-app-once-it-has-been-shown-and-h.patch

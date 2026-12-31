@@ -140,7 +140,8 @@ A Windows arm is possible on the same hardware, with its different driver and se
 
 ## 7. What is next
 
-Later releases come as **packs of games**: titles are added when they have been played and written down.
+There are no numbered releases after this one: this repository moves forward in small steps, and titles are added when they have been played and
+written down. Several games loaded at once came on 2026-12-31 ([156](156-several-games-loaded-at-once.md)).
 
 **Co-op: untested yet.** Who dares to try it? Propagation VR has a 2-player co-op as a paid DLC
 ([app 1487770](https://store.steampowered.com/app/1487770/)). **It has not been tried here**, neither between two of these setups

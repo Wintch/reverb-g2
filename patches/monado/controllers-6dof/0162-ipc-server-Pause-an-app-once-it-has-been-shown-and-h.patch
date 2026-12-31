@@ -1,0 +1,145 @@
+From 7bd7550ecea730fdb09805b02ba167f01b919580 Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 02:52:52 -0300
+Subject: [PATCH] ipc/server: Pause an app once it has been shown and hidden
+
+A hidden app that gets one frame per second still goes on: the enemies of a
+game walk up to a player who is in another game. IPC_PAUSE_HIDDEN_APP, off by
+default, all but stops an app that was shown before and is hidden now:
+
+- For half a second it still gets frames. A full screen game that is stopped at
+  once never lets go of the desktop focus, and the next game cannot take it.
+- After that it gets one frame per minute. Not less, because Unreal closes a
+  game whose render thread has been stuck for 120 s.
+
+An app that was never shown is still loading and keeps the interval of
+IPC_HIDDEN_APP_INTERVAL_MS. The wait also ends when the app closes its socket,
+since the waiting thread is the one that would notice.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/ipc/server/ipc_server.h         |  6 +++
+ src/xrt/ipc/server/ipc_server_process.c | 57 +++++++++++++++++++++++--
+ 2 files changed, 59 insertions(+), 4 deletions(-)
+
+diff --git a/src/xrt/ipc/server/ipc_server.h b/src/xrt/ipc/server/ipc_server.h
+index 297c43ccd..d17888933 100644
+--- a/src/xrt/ipc/server/ipc_server.h
++++ b/src/xrt/ipc/server/ipc_server.h
+@@ -102,6 +102,12 @@ struct ipc_client_state
+ 	//! Frames drawn while hidden, only touched from the per client thread.
+ 	uint32_t hidden_frame_count;
+ 
++	//! Has the app been shown at least once, only touched from the per client thread.
++	bool has_been_shown;
++
++	//! When a shown app was first seen hidden, zero while shown, only touched from the per client thread.
++	int64_t hidden_since_ns;
++
+ 	//! Has the system part of the shm initialized.
+ 	bool has_init_shm_system;
+ 
+diff --git a/src/xrt/ipc/server/ipc_server_process.c b/src/xrt/ipc/server/ipc_server_process.c
+index 01a665ce1..0020376f7 100644
+--- a/src/xrt/ipc/server/ipc_server_process.c
++++ b/src/xrt/ipc/server/ipc_server_process.c
+@@ -52,6 +52,10 @@
+ #include <timeapi.h>
+ #endif
+ 
++#if defined(XRT_OS_LINUX) && !defined(XRT_OS_ANDROID)
++#include <poll.h>
++#endif
++
+ 
+ /*!
+  * An app that starts while another one is in use does not take its place on the
+@@ -65,10 +69,24 @@ DEBUG_GET_ONCE_BOOL_OPTION(new_app_behind, "IPC_NEW_APP_BEHIND", false)
+  */
+ DEBUG_GET_ONCE_NUM_OPTION(hidden_app_interval_ms, "IPC_HIDDEN_APP_INTERVAL_MS", 0)
+ 
++/*!
++ * An app that has been shown and is then hidden gets one frame per minute until it
++ * is shown again, so a game that is driven by its frames all but stands still. One that was
++ * never shown is still loading and follows the interval above.
++ */
++DEBUG_GET_ONCE_BOOL_OPTION(pause_hidden_app, "IPC_PAUSE_HIDDEN_APP", false)
++
+ //! The first frames of a hidden app come at least this often, so that it can load.
+ #define HIDDEN_LOADING_INTERVAL_NS (100 * U_TIME_1MS_IN_NS)
+ #define HIDDEN_LOADING_FRAMES 200
+ 
++//! An app gets this long to let go of the desktop focus before it is paused, or the next one cannot take it.
++#define HIDDEN_PAUSE_GRACE_NS (500 * U_TIME_1MS_IN_NS)
++#define HIDDEN_PAUSE_GRACE_INTERVAL_NS (50 * U_TIME_1MS_IN_NS)
++
++//! A paused app still gets one frame this often: Unreal closes a game whose render thread is stuck for 120 s.
++#define HIDDEN_PAUSE_INTERVAL_NS (60 * (int64_t)U_TIME_1S_IN_NS)
++
+ /*
+  *
+  * Defines and helpers.
+@@ -792,25 +810,56 @@ has_running_active_client_locked(struct ipc_server *s)
+ 	return ics->server_thread_index >= 0 && ics->client_state.session_active;
+ }
+ 
++/*!
++ * The thread that holds an app is also the one that reads its socket, so it has
++ * to look for itself whether the app is still there.
++ */
++static bool
++is_client_gone(volatile struct ipc_client_state *ics)
++{
++#if defined(XRT_OS_LINUX) && !defined(XRT_OS_ANDROID)
++	struct pollfd pfd = {.fd = ics->imc.ipc_handle};
++	return poll(&pfd, 1, 0) > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0;
++#else
++	return false;
++#endif
++}
++
+ void
+ ipc_server_hold_hidden_client(volatile struct ipc_client_state *ics)
+ {
++	if (ics->client_state.session_visible) {
++		ics->has_been_shown = true;
++		ics->hidden_since_ns = 0;
++		return;
++	}
++
++	const int64_t now_ns = os_monotonic_get_ns();
++	const bool pause = ics->has_been_shown && debug_get_bool_option_pause_hidden_app();
+ 	int64_t hold_ns = debug_get_num_option_hidden_app_interval_ms() * U_TIME_1MS_IN_NS;
+-	if (hold_ns <= 0 || ics->client_state.session_visible) {
++	if (hold_ns <= 0 && !pause) {
+ 		return;
+ 	}
+ 
+ 	// An app that has just started is still loading, and many load a bit in each frame.
+-	if (ics->hidden_frame_count < HIDDEN_LOADING_FRAMES) {
++	if (!pause && ics->hidden_frame_count < HIDDEN_LOADING_FRAMES) {
+ 		ics->hidden_frame_count++;
+ 		hold_ns = hold_ns < HIDDEN_LOADING_INTERVAL_NS ? hold_ns : HIDDEN_LOADING_INTERVAL_NS;
+ 	}
+ 
+-	const int64_t until_ns = os_monotonic_get_ns() + hold_ns;
++	if (pause && ics->hidden_since_ns == 0) {
++		ics->hidden_since_ns = now_ns;
++	}
++	if (pause) {
++		bool grace = now_ns - ics->hidden_since_ns < HIDDEN_PAUSE_GRACE_NS;
++		hold_ns = grace ? HIDDEN_PAUSE_GRACE_INTERVAL_NS : HIDDEN_PAUSE_INTERVAL_NS;
++	}
++
++	const int64_t until_ns = now_ns + hold_ns;
+ 
+ 	// Short steps, so an app that is made visible draws again at once.
+ 	while (ics->server->running && ics->client_state.session_active && !ics->client_state.session_visible &&
+-	       os_monotonic_get_ns() < until_ns) {
++	       os_monotonic_get_ns() < until_ns && !is_client_gone(ics)) {
+ 		os_nanosleep(2 * U_TIME_1MS_IN_NS);
+ 	}
+ }
+-- 
+2.47.3
+

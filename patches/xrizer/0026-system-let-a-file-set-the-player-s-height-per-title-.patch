@@ -1,0 +1,141 @@
+From fbf681ea7ab22b0bfce718ae74ec78f1560ba24b Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 00:17:57 -0300
+Subject: [PATCH] system: let a file set the player's height per title, live
+
+XRIZER_HEIGHT_FILE names a file with lines <steam app id or default> <cm>.
+Some seated titles ask for standing poses, and then the player floats.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/input.rs           |  5 +++++
+ src/input/hand_tilt.rs |  7 +++++++
+ src/openxr_data.rs     | 44 +++++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 55 insertions(+), 1 deletion(-)
+
+diff --git a/src/input.rs b/src/input.rs
+index a3c4b31..45a5f23 100644
+--- a/src/input.rs
++++ b/src/input.rs
+@@ -1959,3 +1959,8 @@ impl HandSpace {
+         *self.raw.write().unwrap() = None;
+     }
+ }
++
++/// Centimetres from `XRIZER_HEIGHT_FILE` for the running title.
++pub(crate) fn height_offset_from_file() -> Option<f32> {
++    hand_tilt::value_from_file("XRIZER_HEIGHT_FILE")
++}
+diff --git a/src/input/hand_tilt.rs b/src/input/hand_tilt.rs
+index 50970a8..475647a 100644
+--- a/src/input/hand_tilt.rs
++++ b/src/input/hand_tilt.rs
+@@ -57,6 +57,13 @@ impl HandTiltFile {
+     }
+ }
+ 
++/// The value for the running title in a file of this kind, read now. None without the variable,
++/// the file or a line for the title.
++pub(crate) fn value_from_file(env_var: &str) -> Option<f32> {
++    let path = std::env::var_os(env_var).map(PathBuf::from)?;
++    parse(&read(&path), HandTiltFile::from_env().app_id.as_deref())
++}
++
+ /// Empty if the file is missing, unreadable or not a regular file (a FIFO would block).
+ fn read(path: &Path) -> String {
+     let mut bytes = Vec::new();
+diff --git a/src/openxr_data.rs b/src/openxr_data.rs
+index 38c726d..4e7ff82 100644
+--- a/src/openxr_data.rs
++++ b/src/openxr_data.rs
+@@ -346,8 +346,10 @@ impl<C: Compositor> OpenXrData<C> {
+             local_space_adjusted,
+             stage_space_reference,
+             stage_space_adjusted,
++            height_offset,
+             ..
+         } = &mut **guard;
++        let height_offset = *height_offset;
+ 
+         let reset_space = |ref_space, adjusted_space: &mut xr::Space, ty, preserve_height: bool| {
+             let location = view_space
+@@ -379,7 +381,7 @@ impl<C: Compositor> OpenXrData<C> {
+             // already was (real height above floor) instead of snapping to "wherever the
+             // head happened to be" at the moment of recentering.
+             if preserve_height {
+-                position.y = 0.0;
++                position.y = -height_offset;
+             }
+ 
+             // Only set the rotation around the y axis
+@@ -490,6 +492,42 @@ impl<C: Compositor> OpenXrData<C> {
+         );
+     }
+ 
++    /// `XRIZER_HEIGHT_FILE` names a file with lines `<steam app id or default> <cm>`: the title sees
++    /// the player that much higher (positive) or lower (negative) over its floor. For seated titles
++    /// that ask for standing poses. Only the height changes, live; place and heading stay.
++    fn poll_height_offset(&self) {
++        let offset = crate::input::height_offset_from_file().unwrap_or(0.0) / 100.0;
++        if self.session_data.get().height_offset == offset {
++            return;
++        }
++        let mut guard = self.session_data.0.write().unwrap();
++        let data = &mut **guard;
++        let Ok(now) = data
++            .stage_space_adjusted
++            .locate(&data.stage_space_reference, self.display_time.get())
++        else {
++            return;
++        };
++        if !now.location_flags.contains(
++            xr::SpaceLocationFlags::POSITION_VALID | xr::SpaceLocationFlags::ORIENTATION_VALID,
++        ) {
++            return;
++        }
++        let mut pose = now.pose;
++        pose.position.y = -offset;
++        match data
++            .session
++            .create_reference_space(xr::ReferenceSpaceType::STAGE, pose)
++        {
++            Ok(space) => {
++                data.stage_space_adjusted = space;
++                data.height_offset = offset;
++                info!("height offset: {:.0} cm (negative lowers the player)", offset * 100.0);
++            }
++            Err(e) => warn!("height offset not applied: {e:?}"),
++        }
++    }
++
+     pub fn poll_recenter_trigger(&self) {
+         use std::sync::atomic::AtomicU64;
+         // 0009: a donning recentre that has come due fires here, on the same frame path and
+@@ -530,6 +568,7 @@ impl<C: Compositor> OpenXrData<C> {
+         if FRAME.fetch_add(1, Ordering::Relaxed) % 30 != 0 {
+             return;
+         }
++        self.poll_height_offset();
+         let path = std::env::var("XRIZER_RECENTER_FILE").unwrap_or_else(|_| {
+             format!(
+                 "{}/vr/logs/xrizer-recenter",
+@@ -685,6 +724,8 @@ pub struct SessionData {
+     local_space_adjusted: xr::Space,
+     stage_space_reference: xr::Space,
+     stage_space_adjusted: xr::Space,
++    /// Metres the title sees the player higher than they are, see `poll_height_offset`.
++    height_offset: f32,
+     pub current_origin: vr::ETrackingUniverseOrigin,
+ 
+     pub input_data: crate::input::InputSessionData,
+@@ -822,6 +863,7 @@ impl SessionData {
+                 local_space_adjusted,
+                 stage_space_reference,
+                 stage_space_adjusted,
++                height_offset: 0.0,
+                 input_data: Default::default(),
+                 comp_data: Default::default(),
+                 overlay_data: Default::default(),
+-- 
+2.47.3
+

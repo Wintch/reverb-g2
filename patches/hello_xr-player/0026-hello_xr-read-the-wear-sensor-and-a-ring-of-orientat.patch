@@ -1,0 +1,69 @@
+From e9639ad85304aa3320f9d758560b9c3fdfc6855f Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:46:06 -0300
+Subject: [PATCH] hello_xr: read the wear sensor, and a ring of orientation
+ cubes
+
+XR_EXT_user_presence is enabled when the runtime has it: Monado reads the wear
+sensor only while the app in front asks for it.
+HELLO_XR_CUBE_RING=<metres> draws eight cubes around the start position, at 2 m
+or more, so that the wearer never stands inside one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/tests/hello_xr/openxr_program.cpp | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/src/tests/hello_xr/openxr_program.cpp b/src/tests/hello_xr/openxr_program.cpp
+index a4ce6f3..89b0c4d 100644
+--- a/src/tests/hello_xr/openxr_program.cpp
++++ b/src/tests/hello_xr/openxr_program.cpp
+@@ -214,6 +214,13 @@ struct OpenXrProgram : IOpenXrProgram {
+             Log::Write(Log::Level::Info, Fmt("Depth submission NOT supported (%s)", XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME));
+         }
+ 
++        // Asking for this extension is what makes the runtime read the headset's wear sensor while this program is in front.
++        for (const XrExtensionProperties& e : extensionProperties) {
++            if (strcmp(e.extensionName, "XR_EXT_user_presence") == 0) {
++                extensions.push_back("XR_EXT_user_presence");
++            }
++        }
++
+         XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
+         createInfo.next = m_platformPlugin->GetInstanceCreateExtension();
+         createInfo.enabledExtensionCount = (uint32_t)extensions.size();
+@@ -1425,6 +1432,17 @@ struct OpenXrProgram : IOpenXrProgram {
+             }
+         }
+ 
++        // HELLO_XR_CUBE_RING=<metres>: eight cubes around the start position, never closer than 2 m, so that the wearer can tell
++        // directions apart without ever standing inside one. The one straight ahead is a tall pillar, the ones at the sides are larger.
++        if (m_cubeRingRadius > 0.f) {
++            for (int i = 0; i < 8; i++) {
++                const float a = i * 3.14159265f / 4.f;
++                const float s = i == 0 ? 0.6f : (i % 2 == 0 ? 0.45f : 0.3f);
++                cubes.push_back(Cube{Math::Pose::RotateCCWAboutYAxis(-a, {std::sin(a) * m_cubeRingRadius, -0.3f, -std::cos(a) * m_cubeRingRadius}),
++                                     {s, i == 0 ? 1.8f : s, s}});
++            }
++        }
++
+         // Kept for the pose log below: the loop's own copies go out of scope, and the log has to
+         // report a hand that is NOT tracked just as clearly as one that is -- that is precisely
+         // the state worth seeing.
+@@ -1585,6 +1603,13 @@ struct OpenXrProgram : IOpenXrProgram {
+ 
+     std::vector<XrSpace> m_visualizedSpaces;
+ 
++    //! Radius in metres of the orientation cubes, 0 = none. Opt-in: HELLO_XR_CUBE_RING.
++    const float m_cubeRingRadius = []() {
++        const char* v = std::getenv("HELLO_XR_CUBE_RING");
++        const float r = v != nullptr ? static_cast<float>(std::atof(v)) : 0.f;
++        return r > 0.f ? std::max(r, 2.f) : 0.f;
++    }();
++
+     //! See the loop that reads this. Opt-in: HELLO_XR_SPACE_CUBES=1.
+     const bool m_spaceCubesEnabled{[] {
+         const char* v = std::getenv("HELLO_XR_SPACE_CUBES");
+-- 
+2.47.3
+

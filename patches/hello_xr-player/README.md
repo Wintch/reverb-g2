@@ -2,7 +2,7 @@
 
 `hello_xr` (OpenXR-SDK-Source, local branch `g2-360-viewer`) is extended here into a 360/VR180
 player and a small display-diagnostics and controller-visualisation tool. Base: OpenXR SDK 1.1.62
-(`c610211f38f4e1e4ac811ced6135e144eedc7cf2`). All 25 patches apply in order
+(`c610211f38f4e1e4ac811ced6135e144eedc7cf2`). All 26 patches apply in order
 (`applies-on-base.txt`, applied and built by `bootstrap-lab.sh`). The player's pipeline,
 projections, controls and measurements are in `docs/02-player-360.md`; this file is only an index.
 
@@ -41,6 +41,7 @@ help text, so some pre-images no longer matched. The final tree builds
 | 0023 | Fixes the recenter sign (it doubled the head yaw instead of cancelling it) |
 | 0024 | Seeks and frame steps work while paused, land on the requested frame, report position in file time |
 | 0025 | Clock handed back to the wall clock when the audio ends (a non-looping file with audio used to freeze, and a playlist never advanced) |
+| 0026 | Asks for `XR_EXT_user_presence` (Monado reads the wear sensor only while the app in front asks for it), and `HELLO_XR_CUBE_RING=<metres>`: eight cubes around the start position, 2 m away or more, to tell directions apart. Used as the standby room of [docs/157](../../docs/157-standby-leaving-a-game-and-sound.md) |
 
 0023-0025 are fixes from the 2026-10-12 review. They passed worn tests on 2026-10-13
 (seek, frame step, recenter, audio hand-back, playlist; `docs/147`).

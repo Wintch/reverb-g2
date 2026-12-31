@@ -1,0 +1,148 @@
+From 8dcc609e7bccb74c33da0f30f8b691d0c33f3271 Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 23:54:19 -0300
+Subject: [PATCH] ipc/server: Let a new app wait behind the one in use
+
+Two options, both off by default, so that several apps can be loaded at the
+same time and the wearer can go from one to another without waiting:
+
+- IPC_NEW_APP_BEHIND: an app that starts while another one is in use does not
+  take its place on the display. It stays hidden until it is made primary
+  (monado-ctl -p).
+- IPC_HIDDEN_APP_INTERVAL_MS: longest time between two frames of a hidden app.
+  It stays alive but leaves the GPU to the app in use. An app that is made
+  visible draws again within 2 ms.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/ipc/server/ipc_server.h         | 10 +++++
+ src/xrt/ipc/server/ipc_server_handler.c |  3 ++
+ src/xrt/ipc/server/ipc_server_process.c | 56 +++++++++++++++++++++++++
+ 3 files changed, 69 insertions(+)
+
+diff --git a/src/xrt/ipc/server/ipc_server.h b/src/xrt/ipc/server/ipc_server.h
+index ea15a1caf..297c43ccd 100644
+--- a/src/xrt/ipc/server/ipc_server.h
++++ b/src/xrt/ipc/server/ipc_server.h
+@@ -99,6 +99,9 @@ struct ipc_client_state
+ 	//! Link back to the main server.
+ 	struct ipc_server *server;
+ 
++	//! Frames drawn while hidden, only touched from the per client thread.
++	uint32_t hidden_frame_count;
++
+ 	//! Has the system part of the shm initialized.
+ 	bool has_init_shm_system;
+ 
+@@ -512,6 +515,13 @@ ipc_server_set_client_io_blocks(struct ipc_server *s, uint32_t client_id, const
+ void
+ ipc_server_activate_session(volatile struct ipc_client_state *ics);
+ 
++/*!
++ * Called by client threads before a new frame is predicted, slows down an app
++ * that is not visible. Returns at once for a visible app.
++ */
++void
++ipc_server_hold_hidden_client(volatile struct ipc_client_state *ics);
++
+ /*!
+  * Called by client threads to set a session to deactivate.
+  *
+diff --git a/src/xrt/ipc/server/ipc_server_handler.c b/src/xrt/ipc/server/ipc_server_handler.c
+index 82d76c012..5dc1ba279 100644
+--- a/src/xrt/ipc/server/ipc_server_handler.c
++++ b/src/xrt/ipc/server/ipc_server_handler.c
+@@ -1006,6 +1006,9 @@ ipc_handle_compositor_predict_frame(volatile struct ipc_client_state *ics,
+ 	 */
+ 	ipc_server_activate_session(ics);
+ 
++	// Before the prediction, so that it is made for the time the app wakes up.
++	ipc_server_hold_hidden_client(ics);
++
+ 	int64_t gpu_time_ns = 0;
+ 	return xrt_comp_predict_frame(        //
+ 	    ics->xc,                          //
+diff --git a/src/xrt/ipc/server/ipc_server_process.c b/src/xrt/ipc/server/ipc_server_process.c
+index 14dfa9abe..01a665ce1 100644
+--- a/src/xrt/ipc/server/ipc_server_process.c
++++ b/src/xrt/ipc/server/ipc_server_process.c
+@@ -53,6 +53,22 @@
+ #endif
+ 
+ 
++/*!
++ * An app that starts while another one is in use does not take its place on the
++ * display, it stays hidden until it is made primary (monado-ctl -p).
++ */
++DEBUG_GET_ONCE_BOOL_OPTION(new_app_behind, "IPC_NEW_APP_BEHIND", false)
++
++/*!
++ * Longest time in ms between two frames of a hidden app, so it stays alive but
++ * leaves the GPU to the app in use. Zero, the default, does not slow it down.
++ */
++DEBUG_GET_ONCE_NUM_OPTION(hidden_app_interval_ms, "IPC_HIDDEN_APP_INTERVAL_MS", 0)
++
++//! The first frames of a hidden app come at least this often, so that it can load.
++#define HIDDEN_LOADING_INTERVAL_NS (100 * U_TIME_1MS_IN_NS)
++#define HIDDEN_LOADING_FRAMES 200
++
+ /*
+  *
+  * Defines and helpers.
+@@ -763,6 +779,42 @@ ipc_server_set_client_io_blocks(struct ipc_server *s, uint32_t client_id, const
+ 	return xret;
+ }
+ 
++static bool
++has_running_active_client_locked(struct ipc_server *s)
++{
++	int index = s->global_state.active_client_index;
++	if (index < 0) {
++		return false;
++	}
++
++	volatile struct ipc_client_state *ics = &s->threads[index].ics;
++
++	return ics->server_thread_index >= 0 && ics->client_state.session_active;
++}
++
++void
++ipc_server_hold_hidden_client(volatile struct ipc_client_state *ics)
++{
++	int64_t hold_ns = debug_get_num_option_hidden_app_interval_ms() * U_TIME_1MS_IN_NS;
++	if (hold_ns <= 0 || ics->client_state.session_visible) {
++		return;
++	}
++
++	// An app that has just started is still loading, and many load a bit in each frame.
++	if (ics->hidden_frame_count < HIDDEN_LOADING_FRAMES) {
++		ics->hidden_frame_count++;
++		hold_ns = hold_ns < HIDDEN_LOADING_INTERVAL_NS ? hold_ns : HIDDEN_LOADING_INTERVAL_NS;
++	}
++
++	const int64_t until_ns = os_monotonic_get_ns() + hold_ns;
++
++	// Short steps, so an app that is made visible draws again at once.
++	while (ics->server->running && ics->client_state.session_active && !ics->client_state.session_visible &&
++	       os_monotonic_get_ns() < until_ns) {
++		os_nanosleep(2 * U_TIME_1MS_IN_NS);
++	}
++}
++
+ void
+ ipc_server_activate_session(volatile struct ipc_client_state *ics)
+ {
+@@ -786,6 +838,10 @@ ipc_server_activate_session(volatile struct ipc_client_state *ics)
+ 		                             s->global_state.last_active_client_index);
+ 		handle_overlay_client_events(ics, s->global_state.active_client_index,
+ 		                             s->global_state.last_active_client_index);
++	} else if (debug_get_bool_option_new_app_behind() && has_running_active_client_locked(s)) {
++		// Somebody is using another app: this one waits, not shown, until it is made primary.
++		handle_focused_client_events(ics, s->global_state.active_client_index,
++		                             s->global_state.last_active_client_index);
+ 	} else {
+ 		// Update active client
+ 		set_active_client_locked(s, ics->client_state.id);
+-- 
+2.47.3
+

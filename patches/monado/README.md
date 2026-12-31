@@ -136,10 +136,10 @@ message of each patch lists its variables and the measurement behind it.
 
 ## `controllers-6dof/`: controllers in 6DoF
 
-81 patches on top of the 76 above that track the position of both controllers with the headset
+83 patches on top of the 76 above that track the position of both controllers with the headset
 cameras. They are not part of the default build. `applies-on-series.txt` lists them in order; all
 apply with plain `git am`, and the resulting tree is
-`beaa07f5f9015f7ed908d27c786c9955795f5612`. (`0024` is in the folder but not listed: it turns
+`c4d9069ea32c98c8cb70e8e049ec82bc7372f111`. (`0024` is in the folder but not listed: it turns
 `WMR_CONSTELLATION_CONTROLLERS` off by default, which the series above already does.)
 
 ### Apply
@@ -235,7 +235,14 @@ All four are always on.
 | 0159 | Gives the angular velocity in world space, not in the raw gyro frame. Prediction error at 33 ms over 4 rad/s on recorded sessions, median: 16.1 degrees before, 1.7 after | replayed recordings only; not judged by a wearer |
 | 0160 | Opens the headset sensors again after the headset drops off the USB bus; without it the head coasts on its last velocity | sensors cut on purpose for 2 s, nobody wearing: the head came back in place. The tracking cameras do **not** come back, restart `monado-service` |
 
-Checked from a clean tree: all 81 apply and all 33 test programs pass.
+Checked from a clean tree: all 83 apply and all 33 test programs pass (2026-12-31, with `0162`).
+
+### `0161`, `0162`: several apps loaded
+
+| Patch | What it does | Tested |
+|---|---|---|
+| 0161 | `IPC_NEW_APP_BEHIND=true`: an app that starts while another is in use stays hidden until `monado-ctl -p <id>`. `IPC_HIDDEN_APP_INTERVAL_MS=<ms>`: a hidden app draws one frame per interval. Both off by default | three titles loaded, changes in 33-44 ms, nobody wearing ([156](../../docs/156-several-games-loaded-at-once.md)) |
+| 0162 | `IPC_PAUSE_HIDDEN_APP=true`: an app that was shown and is hidden gets one frame per minute, after half a second to let go of the desktop focus. Off by default | Propagation VR, hidden for 2 min 48 s and shown again, nobody wearing; then worn, 21 changes ([156](../../docs/156-several-games-loaded-at-once.md#a-title-that-cannot-be-frozen-0162)) |
 
 ## Known issues
 

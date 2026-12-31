@@ -63,6 +63,10 @@ In one evening of use the branch re-enumerated 3 to 29 times per 10 minutes.
    remove it: the USB itself still takes 2-3 s to come back. It needs `pactl` and `module-alsa-sink`; this published
    script has not been run with the headset.
 
+**The sound is connected, not muted, and still nothing is heard:** the sound server may have brought the outputs back at a low volume.
+Check `pactl get-sink-volume reverb` and `reverb_usb`: both should say 100 %. **A loud noise was heard twice in the headset; the cause is not
+proven.** Keep the card at 80 % or less, and do not wear the headset for a first test. Both: [docs/157](157-standby-leaving-a-game-and-sound.md).
+
 **Popup only, no headset sound wanted:** two files hide the device.
 
 - `scripts/wireplumber/51-disable-reverb-headset-audio.conf` (install to `~/.config/wireplumber/wireplumber.conf.d/`,
