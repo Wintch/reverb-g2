@@ -1,0 +1,252 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 21:45:55 -0300
+Subject: [PATCH] compositor: answer GetFrameTiming for the older interface
+ versions
+
+They returned false and left the struct empty. SteamVR's Unity plugin sets
+its physics step from m_nNumFramePresents, so a zero there made Unity run
+thousands of physics steps per frame: Secret Shop in The Lab ran at 1 fps.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/compositor.rs | 169 ++++++++++++++++++++++++++++++++++------------
+ 1 file changed, 127 insertions(+), 42 deletions(-)
+
+diff --git a/src/compositor.rs b/src/compositor.rs
+index 46e2d46..39a5da0 100644
+--- a/src/compositor.rs
++++ b/src/compositor.rs
+@@ -856,24 +856,7 @@ impl vr::IVRCompositor029_Interface for Compositor {
+         // varaible size, so we don't want to create a reference to a struct with an incorrect
+         // (to us) size, because that would be Undefined Behavior.
+ 
+-        let refresh_rate_ms = 1000.0 / self.openxr.get_refresh_rate();
+-
+-        // frames_ago = 0 is the most recently completed frame (the back of the ring buffer).
+-        // If we don't have that much history yet (e.g. no frame has completed, or the app is
+-        // asking further back than we've recorded), fall back to a synthetic entry built from
+-        // the current live metrics rather than returning false -- SteamVR games generally don't
+-        // expect GetFrameTiming to start failing just because the session is young, and this
+-        // preserves that behavior while still reporting real data once it exists.
+-        let entry = self
+-            .metrics
+-            .history
+-            .get(frames_ago as usize)
+-            .unwrap_or(FrameTimingEntry {
+-            frame_index: self.metrics.index.load(Ordering::Relaxed),
+-            system_time_seconds: self.metrics.time.load(),
+-            client_frame_interval_ms: refresh_rate_ms,
+-            ..Default::default()
+-        });
++        let (entry, refresh_rate_ms) = self.frame_timing_entry(frames_ago);
+ 
+         unsafe { write_frame_timing(timing, &entry, refresh_rate_ms) };
+ 
+@@ -1219,25 +1202,98 @@ impl vr::IVRCompositor021On022 for Compositor {
+     }
+ }
+ 
++impl Compositor {
++    /// The recorded frame `frames_ago` frames back, and the refresh interval in ms.
++    fn frame_timing_entry(&self, frames_ago: u32) -> (FrameTimingEntry, f32) {
++        let refresh_rate_ms = 1000.0 / self.openxr.get_refresh_rate();
++
++        // frames_ago = 0 is the most recently completed frame (the back of the ring buffer).
++        // If we don't have that much history yet (e.g. no frame has completed, or the app is
++        // asking further back than we've recorded), fall back to a synthetic entry built from
++        // the current live metrics rather than returning false -- SteamVR games generally don't
++        // expect GetFrameTiming to start failing just because the session is young, and this
++        // preserves that behavior while still reporting real data once it exists.
++        let entry = self
++            .metrics
++            .history
++            .get(frames_ago as usize)
++            .unwrap_or(FrameTimingEntry {
++            frame_index: self.metrics.index.load(Ordering::Relaxed),
++            system_time_seconds: self.metrics.time.load(),
++            client_frame_interval_ms: refresh_rate_ms,
++            ..Default::default()
++        });
++
++        (entry, refresh_rate_ms)
++    }
++}
++
++/// `GetFrameTiming` for the interface versions whose struct is an older layout.
++///
++/// Returning false without filling the struct is not harmless: SteamVR's Unity plugin sets the
++/// physics step to `m_nNumFramePresents / refresh rate`. A zero there makes Unity run thousands
++/// of physics steps per frame (Secret Shop, in The Lab, ran at 1 fps).
++macro_rules! old_frame_timing {
++    ($self:ident, $timing:ident, $frames_ago:ident, $ty:ty) => {{
++        if $timing.is_null() || !$timing.is_aligned() {
++            return false;
++        }
++        let size = unsafe { (&raw const (*$timing).m_nSize).read() } as usize;
++        if size < offset_of!($ty, m_flNewPosesReadyMs) + std::mem::size_of::<f32>() {
++            return false;
++        }
++
++        let (entry, refresh_rate_ms) = $self.frame_timing_entry($frames_ago);
++        let interval_ms = if entry.client_frame_interval_ms > 0.0 {
++            entry.client_frame_interval_ms
++        } else {
++            refresh_rate_ms
++        };
++        // the fields left out are not measured
++        let filled = {
++            let mut filled = <$ty>::default();
++            filled.m_nSize = size as u32;
++            filled.m_nFrameIndex = entry.frame_index;
++            filled.m_nNumFramePresents = 1;
++            filled.m_flSystemTimeInSeconds = entry.system_time_seconds;
++            filled.m_flTotalRenderGpuMs = interval_ms;
++            filled.m_flCompositorRenderCpuMs = entry.present_call_cpu_ms;
++            filled.m_flClientFrameIntervalMs = interval_ms;
++            filled.m_flPresentCallCpuMs = entry.present_call_cpu_ms;
++            filled.m_flSubmitFrameMs = entry.submit_frame_ms;
++            filled.m_flWaitGetPosesCalledMs = entry.wait_get_poses_called_ms;
++            filled.m_flNewPosesReadyMs = entry.new_poses_ready_ms;
++            filled
++        };
++        // the caller's struct may be shorter than ours: never write past its m_nSize
++        unsafe {
++            std::ptr::copy_nonoverlapping(
++                (&raw const filled).cast::<u8>(),
++                $timing.cast::<u8>(),
++                size.min(std::mem::size_of::<$ty>()),
++            )
++        };
++        true
++    }};
++}
++
+ impl vr::IVRCompositor016On018 for Compositor {
+     fn GetFrameTiming(
+         &self,
+-        _timing: *mut vr::vr_1_0_3::Compositor_FrameTiming,
+-        _frames_ago: u32,
++        timing: *mut vr::vr_1_0_3::Compositor_FrameTiming,
++        frames_ago: u32,
+     ) -> bool {
+-        crate::warn_unimplemented!("GetFrameTiming (v1.0.3)");
+-        false
++        old_frame_timing!(self, timing, frames_ago, vr::vr_1_0_3::Compositor_FrameTiming)
+     }
+ }
+ 
+ impl vr::IVRCompositor015On016 for Compositor {
+     fn GetFrameTiming(
+         &self,
+-        _timing: *mut openvr::vr_1_0_1::Compositor_FrameTiming,
+-        _frames_ago: u32,
++        timing: *mut openvr::vr_1_0_1::Compositor_FrameTiming,
++        frames_ago: u32,
+     ) -> bool {
+-        crate::warn_unimplemented!("GetFrameTiming (v1.0.1)");
+-        false
++        old_frame_timing!(self, timing, frames_ago, openvr::vr_1_0_1::Compositor_FrameTiming)
+     }
+     fn RequestScreenshot(
+         &self,
+@@ -1255,44 +1311,40 @@ impl vr::IVRCompositor015On016 for Compositor {
+ impl vr::IVRCompositor014On015 for Compositor {
+     fn GetFrameTiming(
+         &self,
+-        _timing: *mut vr::vr_0_9_20::Compositor_FrameTiming,
+-        _frames_ago: u32,
++        timing: *mut vr::vr_0_9_20::Compositor_FrameTiming,
++        frames_ago: u32,
+     ) -> bool {
+-        crate::warn_unimplemented!("GetFrameTiming (v0.9.20)");
+-        false
++        old_frame_timing!(self, timing, frames_ago, vr::vr_0_9_20::Compositor_FrameTiming)
+     }
+ }
+ 
+ impl vr::IVRCompositor013On014 for Compositor {
+     fn GetFrameTiming(
+         &self,
+-        _timing: *mut openvr::vr_0_9_18::Compositor_FrameTiming,
+-        _frames_ago: u32,
++        timing: *mut openvr::vr_0_9_18::Compositor_FrameTiming,
++        frames_ago: u32,
+     ) -> bool {
+-        crate::warn_unimplemented!("GetFrameTiming (v0.9.18)");
+-        false
++        old_frame_timing!(self, timing, frames_ago, openvr::vr_0_9_18::Compositor_FrameTiming)
+     }
+ }
+ 
+ impl vr::IVRCompositor012On013 for Compositor {
+     fn GetFrameTiming(
+         &self,
+-        _timing: *mut openvr::vr_0_9_17::Compositor_FrameTiming,
+-        _frames_ago: u32,
++        timing: *mut openvr::vr_0_9_17::Compositor_FrameTiming,
++        frames_ago: u32,
+     ) -> bool {
+-        crate::warn_unimplemented!("GetFrameTiming (v0.9.17)");
+-        false
++        old_frame_timing!(self, timing, frames_ago, openvr::vr_0_9_17::Compositor_FrameTiming)
+     }
+ }
+ 
+ impl vr::IVRCompositor011On012 for Compositor {
+     fn GetFrameTiming(
+         &self,
+-        _timing: *mut openvr::vr_0_9_15::Compositor_FrameTiming,
+-        _frames_ago: u32,
++        timing: *mut openvr::vr_0_9_15::Compositor_FrameTiming,
++        frames_ago: u32,
+     ) -> bool {
+-        crate::warn_unimplemented!("GetFrameTiming (v0.9.15)");
+-        false
++        old_frame_timing!(self, timing, frames_ago, openvr::vr_0_9_15::Compositor_FrameTiming)
+     }
+ }
+ 
+@@ -2113,6 +2165,39 @@ mod tests {
+         assert!(!f.comp.GetFrameTiming(timing.as_mut_ptr(), 1));
+     }
+ 
++    #[test]
++    fn get_frame_timing_old_versions() {
++        type Old = vr::vr_0_9_18::Compositor_FrameTiming;
++        let f = Fixture::new();
++        f.run_frame();
++        f.run_frame();
++
++        let mut timing = Old {
++            m_nSize: std::mem::size_of::<Old>() as u32,
++            ..Default::default()
++        };
++        assert!(vr::IVRCompositor013On014::GetFrameTiming(&*f.comp, &mut timing, 0));
++        // Unity divides this by the refresh rate to get its physics step: never zero
++        assert_eq!({ timing.m_nNumFramePresents }, 1);
++        assert!({ timing.m_flClientFrameIntervalMs } > 0.0);
++        assert_eq!({ timing.m_nSize }, std::mem::size_of::<Old>() as u32);
++
++        // nothing is written past the size the game declares
++        let short = std::mem::offset_of!(Old, m_flNewFrameReadyMs);
++        let mut timing = Old {
++            m_nSize: short as u32,
++            m_flNewFrameReadyMs: 77.0,
++            ..Default::default()
++        };
++        assert!(vr::IVRCompositor013On014::GetFrameTiming(&*f.comp, &mut timing, 0));
++        assert_eq!({ timing.m_nNumFramePresents }, 1);
++        assert_eq!({ timing.m_flNewFrameReadyMs }, 77.0);
++
++        timing.m_nSize = 0;
++        assert!(!vr::IVRCompositor013On014::GetFrameTiming(&*f.comp, &mut timing, 0));
++        assert!(!vr::IVRCompositor013On014::GetFrameTiming(&*f.comp, std::ptr::null_mut(), 0));
++    }
++
+     #[test]
+     fn frame_timing_no_longer_hardcoded() {
+         let f = Fixture::new();
+-- 
+2.47.3
+

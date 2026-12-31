@@ -33,6 +33,7 @@ SteamVR titles on this rig (`docs/23`, `docs/06`).
 | 0022 | Hand poses stay valid when a game with an action manifest skips `UpdateActionState` for a frame. It did **not** fix the ship going back to its origin in The Lab's Xortex |
 | 0023 | The interfaces the older programs of The Lab ask for: `IVRCompositor_013`, `IVRChaperoneSetup_005`, `IVRExtendedDisplay_001`, `IVRSettings_001`, `IVRResources_001`, `IVRTrackedCamera_003` (all but the compositor are minimal) |
 | 0024 | A `trigger` and a `tip` component on every controller model. SteamVR's Unity plugin attaches held objects to them by name with no null check; without `trigger` the ship of Xortex (The Lab) is never fully grabbed and goes back to its origin. Confirmed in the headset |
+| 0025 | `GetFrameTiming` is answered for the older interface versions. SteamVR's Unity plugin sets its physics step from it; a zero made Secret Shop (The Lab) run thousands of physics steps per frame, at 1 fps. Unit test only, not yet run in the game |
 
 0014-0017 come from the 2026-10-12 code review (`docs/147`); they are built and unit-tested.
 
