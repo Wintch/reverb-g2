@@ -20,9 +20,9 @@ Average of 19 changes between SUPERHOT VR and Propagation VR (50 to 96 ms). The 
 | **Total** | **75 ms** |
 
 The old game is still on the screen during most of stage 1. What the wearer sees as empty is the time between the last picture of one game and the first of the other,
-less one normal refresh: 34 ms in these 19 changes. Over 73 changes of four rounds, other titles included, it is 37 ms, or 3.4 refreshes: 2 refreshes in 11 changes, 3 in 35, 4 in 20,
-5 in 4 and 6 in 3. A frozen game and a hidden one hardly differ (35 and 33 ms; nearly all
-the hidden ones are Propagation VR).
+less one normal refresh: 34 ms in these 19 changes. In four worn rounds, one other title included,
+it is 37 ms, or 3.3 refreshes (62 changes, recounted on 2027-01-01): 2 refreshes in 12 changes, 3 in 27, 4 in 17, 5 in 4, 6 in 1 and 7 in 1. In those same 62, a frozen game and a
+hidden one hardly differ: 38 ms (42 changes) and 36 ms (20 changes, 17 of them to Propagation VR).
 
 ### The frame gap: 45 ms
 
