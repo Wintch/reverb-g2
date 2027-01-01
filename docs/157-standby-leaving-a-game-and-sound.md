@@ -17,7 +17,7 @@ They are read from the controllers' own reports, next to Monado, so they work th
 | Windows, one short press | recentre the view |
 | Windows, two or three short presses | the next game |
 | Menu (three lines), short press | the game's own menu, untouched |
-| **Windows, four short presses** | **leave the game, back to the standby room** (worn 2026-12-31). Holding Menu 1.2 s did this before; it is off unless `MENU_HOLD=1` |
+| **Windows, four short presses** | **leave the game, back to the standby room** (worn 2026-12-31). Holding Menu 1.2 s did this before; it is now off, and can be turned back on in the button script, which is not in this repository yet |
 
 - **Do not hold the Windows button**: that switches the controller off.
 - SUPERHOT VR: its pause menu is the menu button of the *left* controller. This was confirmed worn through xrizer, and has not been

@@ -63,6 +63,8 @@ added by Oasis: its hand advances in every frame and ours stands still in one of
 - **Refreshes without a new frame:** the same count on both sides, without the first 30 s and the last 5 s of each round. Ours from Monado's metrics file; Oasis' from the times of
   SteamVR's frames, which agrees with its own counters (dropped plus extra presents). SteamVR's asynchronous reprojection and motion smoothing were off; Monado's rotational timewarp was on, as by default.
 
+The OpenXR layer that records the hands, the test program that stalls on purpose and the scripts that do the sums are not in this repository yet, so a reader cannot repeat these measurements as they are.
+
 ## Not measured
 - How long Oasis takes from a picture to a position: it gives no times.
 - From a movement to the light of the panel, on either side: it needs a 240 fps camera or a photodiode, and we have neither ([32](32-measurement-toolkit.md)). Oasis declares 15.6 ms from refresh to light.
