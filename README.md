@@ -91,7 +91,8 @@ and this project produced four confidently wrong conclusions that were all reach
   left, the hands stay where they are. It needs a build with `CONTROLLERS_6DOF=1`; freezing the waiting game is done by scripts that are not in this repository yet. About three titles fit in 8 GB of video memory, and one title took 1.3 to 1.6 s the first time it was shown
   ([`docs/156`](docs/156-several-games-loaded-at-once.md), compared with other systems in [`docs/158`](docs/158-changing-games-elsewhere.md), where its time goes in [`docs/159`](docs/159-where-the-change-of-game-spends-its-time.md)).
 - **Against Oasis on the same machine** (2026-12-31 and 2027-01-01): Oasis is ahead in hands, lost frames, delay and processor; this stack in memory and in
-  changing between loaded games. A moving hand of ours stands still in about one frame of three; a fix is being tried ([`docs/160`](docs/160-this-stack-and-oasis-measured.md)).
+  changing between loaded games. With the hand prediction used in that test (35 ms; the recipe here uses 50, not measured worn), a moving hand of ours
+  stood still in about one frame of three; a candidate fix is not worn yet and not published ([`docs/160`](docs/160-this-stack-and-oasis-measured.md)).
 - **Pairing a new controller to the headset radio** still needs Oasis on Windows. Bonding to a
   host Bluetooth adapter works on Linux (`docs/136`, `docs/03`).
 - **Monado pin:** the series stays on `735e29e4e`. Upstream moved, and bumping the pin needs a

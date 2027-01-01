@@ -21,7 +21,7 @@ hand tilt) and Blast the Past (tilt 0); [the full list](23-game-compatibility.md
 ## Set it up
 
 1. **Build.** On Monado 735e29e4e, apply the 77 patches of
-   [applies-on-base.txt](../patches/monado/applies-on-base.txt) and then the 81 of
+   [applies-on-base.txt](../patches/monado/applies-on-base.txt) and then the 83 of
    [controllers-6dof/applies-on-series.txt](../patches/monado/controllers-6dof/applies-on-series.txt), with plain `git am`:
 
    ```bash
@@ -441,8 +441,10 @@ constant offset closes the figure, drift does not.
 
 - Reach past 65 cm, near hands, fast movement. Leads, none of them finished:
   - a fixed delay taken off the time asked for, instead of a short horizon. Simulated with 20 ms and a horizon of 60: 2 % of frames standing still
-    at medium speed, half the shake. Built, not worn. It does nothing for the large jumps, which are lost tracking;
+    at medium speed, half the shake. Built, not worn, and not in the published patches. It does nothing for the large jumps, which are lost tracking;
   - a shifted search for fast hands: helps the right hand on recordings, leaves gaps on the left;
+  - lights that are always on (pattern 3 of the pulse command, [re-windows/04](re-windows/04-led-model.md)), which need no timing against the cameras: never tried. Under Oasis the
+    wearer sees them clearly brighter than with this stack;
   - camera gain: it buys reach and costs solve quality ([59](59-tracking-volume-and-scale-protocols.md)); not tried with the 2000 us exposure;
   - how far ahead to predict, on recordings: [125](125-controller-6dof-root-cause-and-plan.md) for the hands, [130](130-position-horizon-sweep-2026-09-23.md) for the head;
   - hare_ware's newer tracker: [135](135-hare-ware-new-constellation-branch-first-test.md), [143](143-hare-ware-clock-fix-desk-ab.md).

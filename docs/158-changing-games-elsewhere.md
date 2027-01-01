@@ -7,7 +7,7 @@ it with what they already use. Status: our own column is measured; the others co
 |---|---|---|
 | **This project**, next game already loaded | the next one is shown; the one you leave is frozen where it was, or hidden | 33-89 ms without a new picture, in [six worn rounds](156-several-games-loaded-at-once.md#the-worn-rounds-all-on-2026-12-31-one-wearer); one title took 1.3-1.5 s the first time it was shown. From the order to the new picture: [85 ms on average](156-several-games-loaded-at-once.md#where-the-time-goes-2026-12-31) |
 | This project, preparing the next game behind | files read into memory, then the game opens | 18-22 s, three titles |
-| Oasis + SteamVR on Linux, same headset | one game closes, the next opens | **not measured as a change.** From our logs of 2026-10-03: 11-19 s from the start of the process until the game reaches the SteamVR compositor (7 starts, 5 titles), on another PC, without closing the previous game |
+| Oasis + SteamVR on Linux, same headset | one game closes, the next opens | 6.7 and 10.5 s from the order to the first frame of the next game, one run each, same PC as ours, nobody wearing the headset (2027-01-01, [160](160-this-stack-and-oasis-measured.md)). Older, from our logs of 2026-10-03: 11-19 s from the start of the process until the game reaches the SteamVR compositor (7 starts, 5 titles), on another PC, without closing the previous game |
 | Windows, same headset | | no measurement of ours found |
 | Xbox Series, Quick Resume | several games are saved to disk and come back where they were | [about 6.5 s](https://www.videogameschronicle.com/news/xbox-series-xs-quick-resume-feature-supports-at-least-3-games/), [8.1 s](https://kotaku.com/how-the-xbox-series-x-s-quick-resume-feature-works-and-1845578017) |
 | PlayStation 5 | [one game open at a time](https://screenrant.com/how-ps5s-switcher-is-different-from-xbox-series-xs-quick-resume/); the other one is closed | one game's start: [4 to 11 s](https://www.resetera.com/threads/ps5-loading-times-round-up-cold-boot-resume-next-gen-games.320380/), depending on who timed it |
@@ -17,7 +17,7 @@ it with what they already use. Status: our own column is measured; the others co
 
 - **The next game has to be loaded already.** The time was not removed: it was moved to while you play. It costs video memory (about three
   titles on 8 GB) and, while it loads, some repeated pictures in the game in use.
-- It is not a comparison of speed with Oasis, Windows or a console: nothing was timed in the same conditions.
+- It is not a comparison of speed with Windows or a console: nothing was timed in the same conditions. Oasis was timed on the same PC with the same two games, once in each direction.
 - Quick Resume survives turning the console off. This does not.
 
 ## Is it new?

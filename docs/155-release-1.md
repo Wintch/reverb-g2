@@ -108,7 +108,9 @@ recording on, took about 30-35 s (script timestamps, not a benchmark).
 - **CPU:** Monado as a whole used 240-355 % of one core in the first 6DoF session ([125](125-controller-6dof-root-cause-and-plan.md)).
 - **Idle:** the panel at 90 Hz with no title draws about 60 W of GPU (measured earlier, [83](83-calibration-knobs.md)). Stop Monado when not playing.
 
-**Not measured:** CPU use of the current stack in a title, CPU package or wall power for the titles above, and **any comparison of
+**Since 2027-01-01 there is a first comparison with Oasis** in one game, with CPU, memory and frames: [160](160-this-stack-and-oasis-measured.md). It did not follow the protocol below, and power is still missing.
+
+**Not measured when this chapter was written:** CPU use of the current stack in a title, CPU package or wall power for the titles above, and **any comparison of
 power, CPU or frames with Oasis or Windows.** Oasis frame figures exist (1.6-3.5 % dropped in Half-Life: Alyx, 1.8 % in The Lab, 0 reprojected, because reprojection was off in those runs),
 but they come from SteamVR's counter; do not set them against "repeated refreshes".
 

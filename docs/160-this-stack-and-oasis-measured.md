@@ -3,8 +3,8 @@
 Purpose: what each piece does in both ways of using a Reverb G2 on Linux, what it costs and how late it is. For: whoever has to choose, and whoever works on
 what we lack. Status: measured on one machine, by one wearer, mostly in one game (SUPERHOT VR, which both run through OpenXR). Each side has its own meter, so read the differences, not the decimals.
 
-Machine: RTX 3060 Ti 8 GB at a 200 W limit, Ryzen 5 5600X, 24 GB of RAM, 90 Hz, both controllers on a host Bluetooth adapter. Our side ran **lab settings that
-differ from the published ones**: the lenses of patch 0163, head prediction up to 100 ms, an assumed panel delay of 10 ms and hand prediction up to 35 ms.
+Machine: RTX 3060 Ti 8 GB at a 200 W limit, Ryzen 5 5600X, 24 GB of RAM, 90 Hz, both controllers on a host Bluetooth adapter. Our side ran patch 0163 (the
+lenses, published with this chapter) and **three lab settings that differ from the published ones**: head prediction up to 100 ms (published 60), an assumed panel delay of 10 ms (Monado's default, 4) and hand prediction up to 35 ms (published 50).
 
 ## The pieces
 
@@ -13,7 +13,7 @@ differ from the published ones**: the lenses of patch 0163, head prediction up t
 flowchart TB
   V["<b>Headset</b><br/>4 cameras and a motion sensor"] -->|USB| D["<b>Monado: reading</b><br/>cameras and sensors"]
   M["<b>Controllers</b><br/>lights, sensor and buttons"] -->|Bluetooth| D
-  D -->|pictures and motion| B["<b>Basalt</b><br/>finds where the head is<br/>about 25 ms from picture to position"]
+  D -->|pictures and motion| B["<b>Basalt</b><br/>finds where the head is<br/>about 25 ms from picture to position<br/>in these rounds"]
   D -->|pictures and motion| H["<b>Monado: hands</b><br/>looks for the lights in the pictures<br/>last position seen: about 50 ms old"]
   B -->|head| F["<b>Monado: filter and prediction</b>"]
   H -->|hands| F
@@ -41,12 +41,17 @@ flowchart TB
 | Head position against its own rotation, while turning | 19 to 35 ms late (four rounds) | in step, 2 to 11 ms ahead (one round) |
 | From the wake of the game to the refresh that shows its frame | 18.5 ms | 14.0 ms |
 | Frames repeated or lost, worn | 0.5 to 4.4 % | 0.07 to 0.17 % |
-| Processor, headset still, game's Wine included | 195 % of a core | 55 % of a core |
+| Lost frames when a test program stalls on purpose, 12 stalls of 50 ms | 46 | 47 |
+| Processor, headset still, nobody wearing, no controllers, game's Wine included | 195 % of a core | 55 % of a core |
+| Processor, worn, with controllers | not measured | 115 % of a core |
 | Memory, without game or Steam | 0.2 GB | 1.7 GB |
 | Change of game, from the order to the first frame of the next | 75 ms, both loaded ([159](159-where-the-change-of-game-spends-its-time.md)) | 6.7 and 10.5 s: it closes one game and opens the other (one run each, nobody wearing) |
 
-**What the wearer said.** Oasis: everything right, the controllers' lights clearly brighter, and hands that looked as if they had a pleasant motion blur. This stack:
-good when slow; hands jump when they move fast or far. The motion blur is not an effect of Oasis: its hand advances in every frame and ours stands still in one of three.
+*Hands* means the controllers. *Worn*: somebody had the headset on and played. *62 and 91 %*: one figure per hand. *Wake*: the moment the runtime lets the game start a frame.
+
+**What the wearer said.** Oasis was never judged blind; several of our rounds were. Oasis: everything right, the controllers' lights clearly brighter, and hands that looked as if they had a pleasant motion blur. This stack:
+good when slow; hands jump when they move fast or far. We think the motion blur is this, and not an effect
+added by Oasis: its hand advances in every frame and ours stands still in one of three. Nobody has filmed the panel to confirm it.
 
 ## How each figure was taken
 - **Hands per frame:** an OpenXR layer that writes what the game receives, the same file on both sides, 2 minutes of the same gestures. Counted while the hand moves 3 to 12 mm per frame.
@@ -54,7 +59,7 @@ good when slow; hands jump when they move fast or far. The motion blur is not an
   data 20 ms on purpose moves the answer by 16 to 23 ms. Ours is the pose given to the game for the moment the frame is seen; Oasis' is the pose at the moment of asking, so part of the difference may be ours to explain. Of four
   Oasis rounds only one had enough turning and a good fit.
 - **Wake to refresh:** Monado's metrics file, and SteamVR's frame timing. Different meters.
-- **Lost frames:** Monado's repeated app frames, and SteamVR's dropped frames. Reprojection was off.
+- **Lost frames:** Monado's repeated app frames, and SteamVR's dropped frames. Reprojection was off. The two counters gave almost the same figure for the same provoked stalls, which is why the worn percentages are shown side by side.
 
 ## Not measured
 - How long Oasis takes from a picture to a position: it gives no times.
@@ -62,7 +67,7 @@ good when slow; hands jump when they move fast or far. The motion blur is not an
 - Windows itself.
 
 ## What we take from it
-1. The hand that stands still has a known cause and a candidate fix ([03](03-controllers.md#open)), not worn yet.
-2. Large jumps of the hand are lost tracking. Windows drives the controllers' lights in time with the cameras; we do not ([re-windows/04](re-windows/04-led-model.md)). Brighter lights with the right timing have never been tried here.
-3. The head's position is late mostly because of our own filter, and a faster filter was worse for the wearer: the noise has to go down first.
+1. The hand that stands still has a likely cause, reproduced in a simulation, and a candidate fix ([03](03-controllers.md#open)), not worn yet.
+2. Large jumps of the hand are lost tracking. Windows drives the controllers' lights in time with the cameras; we do not ([re-windows/04](re-windows/04-led-model.md)). Lights in step with the cameras, or simply always on, have never been tried here.
+3. The head's position is late, we think, mostly because of our own filter (48 ms at its usual setting, 16 with a faster one). The wearer preferred the slow one in both blind pairs: the noise has to go down first.
 4. Keeping several games loaded, and the memory, are where this stack is ahead.

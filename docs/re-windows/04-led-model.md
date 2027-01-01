@@ -430,3 +430,6 @@ built and proven on `pssense`. Porting that machinery to WMR — using the
 quality needs improving. Tested since: see `docs/126` §3 (patch 0108 enabled destroys
 constellation tracking; the default of 0 is load-bearing) and `docs/136` (0112, in `patches/monado/controllers-6dof/`);
 `docs/126` §9 lists the LED brightness path as not the next step.
+
+**2027-01-01:** hare_ware's branch (`83ee9be94`) reads the same field as the width of the pulse, 1000 us + 2 us per step (800 is 2.6 ms), and names the patterns: 1 pulses, 3 always on,
+4 always off. All our tests used pattern 1 with a constant time of 0, so the pulses were not in step with the cameras. Always on has not been tried: it needs no timing.

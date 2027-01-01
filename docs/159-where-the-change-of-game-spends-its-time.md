@@ -8,7 +8,7 @@ Both games were already loaded. The clock starts when the script gives the order
 
 ## Today: 75 ms, of which 34 ms are black
 
-Average of 19 changes between SUPERHOT VR and Propagation VR (50 to 96 ms):
+Average of 19 changes between SUPERHOT VR and Propagation VR (50 to 96 ms). The 85 ms of [156](156-several-games-loaded-at-once.md) is the average of 27 changes over all its titles:
 
 | Stage | Time |
 |---|---|
@@ -53,7 +53,7 @@ the hidden ones are Propagation VR).
 | Do not waste the first picture | about -11 ms | about -11 ms | a few lines in xrizer | a hidden game would copy one more picture; the two changes touch each other and must be tested together |
 | Keep a connection open instead of starting a program per order | 0 | up to -20 or -25 ms | small helper | has to survive a restart of Monado |
 
-With the last two, the total would be about 45 to 50 ms. Waking the next game earlier gains nothing: it already wakes at once. Waiting for refreshes is at most 5 ms and is delicate work.
+With the last two, the total would be about 40 to 50 ms. Waking the next game earlier gains nothing: it already wakes at once. Waiting for refreshes is at most 5 ms and is delicate work.
 
 Not solved by any of them:
 

@@ -195,6 +195,21 @@ devices default to off or preserve upstream behaviour.
 
 ---
 
+## Status 2027-01-01: Monado 26.0.0, and what hare_ware found about the controller lights
+
+Read-only check, nothing posted. Heads of our five open merge requests: unchanged; comments were not read.
+
+- **Monado 26.0.0** was tagged on 2026-12-31 (`bd5168b59`). It carries three changes from this project: !2971 (SteamVR driver finds its libraries), !3021 (EuRoC player) and !3036
+  (controllers on a host Bluetooth adapter no longer leave the user without a headset). New since 12-30: a RealSense frameserver and a fix for the reset of the
+  clock-skew tracker (`24e70f75a`). !3064 lets the EuRoC recorder store the controller cameras and light calibration: worth trying for our replays. Our pin stays on `735e29e4e`.
+- **Basalt** `main` = `dfc830c` (2026-12-31): one commit, it corrects the time offset of its sample datasets and applies the offset of the calibration to the live tracker
+  too. We have our own knob for that (`VIT_CAM_TIME_OFFSET_NS`). The pin stays.
+- **hare_ware** `wmr-new-constellation-tracking` = `83ee9be94` (2026-10-23), 20 commits after the version we tried in [143](143-hare-ware-clock-fix-desk-ab.md). For the lights: the 11-bit field is the
+  width of the pulse, 1000 us + 2 us per step, as our reading of the Windows driver also gave ([re-windows/04](re-windows/04-led-model.md)); and pattern 3 means always on, 4 always off.
+  Their timing against the cameras is still marked as broken. **Always on needs no timing**, and we never tried it.
+- **xrizer** `main` unchanged; open pull requests to watch: 486 (pose prediction for `GetPosesForFrame`) and 482 (no panic on motion smoothing and frame timings).
+- **NVIDIA**: newest tag 621.73.07, as on 12-30. **Oasis/Ignition**: still 1.1.1 (2026-11-21).
+
 ## Status 2026-12-30: what moved since 2026-12-27
 
 `scripts/upstream-sweep.sh`, read-only. NVIDIA (tags, PR 1275, forum) and xrizer: no change. Our five open Monado merge requests: no new commits;

@@ -46,7 +46,7 @@ and Blast the Past (start position wrong) were judged playable; Aircar stays the
 
 ## 3. How the approaches differ
 
-Ours as of 2026-12-30; Oasis as of 2026-10-03/04. No same-scene A/B was run.
+Ours as of 2026-12-30; Oasis as of 2026-10-03/04, with no same-scene A/B. Measured on the same machine and game since: [160](160-this-stack-and-oasis-measured.md) (2027-01-01).
 
 | Aspect | Ours (Monado WMR + xrizer) | Oasis (Windows driver via Ignition + SteamVR) |
 |---|---|---|
@@ -79,7 +79,7 @@ Revised 2026-12-30.
 
 ## 5. Open items
 
-Hub storms and the visor-end reseat; the DOOM VFR Vulkan acquire; the Blade Runner 9732 desktop-game crash (find the setting that stops the Desktop Game Pointer or start the exe outside Steam); verifying the repaired I Expect You To Die binding; frame rate at maximum quality on either stack; a same-scene comparison of power, CPU and frames ([155](155-release-1.md), section 5); SteamVR-side menu/Windows buttons; capturing Oasis' haptic writes.
+Hub storms and the visor-end reseat; the DOOM VFR Vulkan acquire; the Blade Runner 9732 desktop-game crash (find the setting that stops the Desktop Game Pointer or start the exe outside Steam); verifying the repaired I Expect You To Die binding; frame rate at maximum quality on either stack; a comparison of power (CPU and frames: [160](160-this-stack-and-oasis-measured.md)); SteamVR-side menu/Windows buttons; capturing Oasis' haptic writes.
 
 ## 6. Pre-test strategy analysis (2026-09-07, before any hands-on test)
 

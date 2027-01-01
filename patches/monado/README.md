@@ -140,7 +140,7 @@ message of each patch lists its variables and the measurement behind it.
 83 patches on top of the 77 above that track the position of both controllers with the headset
 cameras. They are not part of the default build. `applies-on-series.txt` lists them in order; all
 apply with plain `git am`, and the resulting tree is
-`c4d9069ea32c98c8cb70e8e049ec82bc7372f111`. (`0024` is in the folder but not listed: it turns
+`549893f503a9ded08d901a9c3cc15acc6ee548fd`. (`0024` is in the folder but not listed: it turns
 `WMR_CONSTELLATION_CONTROLLERS` off by default, which the series above already does.)
 
 ### Apply
