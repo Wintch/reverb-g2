@@ -70,7 +70,9 @@ added by Oasis: its hand advances in every frame and ours stands still in one of
 
 ## What we take from it
 1. The hand that stands still has a likely cause, reproduced in a simulation, and a candidate fix ([03](03-controllers.md#open)), not worn yet.
-2. Large jumps of the hand are lost tracking. Windows drives the controllers' lights in time with the cameras; we do not ([re-windows/04](re-windows/04-led-model.md)). We tried sending Windows' light command without the timing and tracking
-   got much worse ([126](126-constellation-blob-ownership.md), which also found that brightness was not the limit near the headset). In step with the cameras, or simply always on, it has never been tried here.
+2. Large jumps of the hand are lost tracking. Windows adjusts the controllers' lights about 15 times a second; we send nothing ([re-windows/04](re-windows/04-led-model.md)). Other drivers
+   read one field of that command as the time of the next picture, but in our capture of Windows it did not behave like a time, so how the lights follow the cameras is not settled. We tried
+   sending the command with that field at zero and tracking got much worse ([126](126-constellation-blob-ownership.md), which also found that brightness was not the limit near the headset).
+   Lights that are always on have never been tried here.
 3. The head's position is late, we think, mostly because of our own filter (the delivered position against the raw tracker: 48 ms behind at its usual setting, 16 with a faster one; a different measure from the one in the table). The wearer preferred the slow one in both blind pairs: the noise has to go down first.
 4. Keeping several games loaded, and the memory, are where this stack is ahead.
