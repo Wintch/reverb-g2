@@ -38,28 +38,30 @@ flowchart TB
 |---|---|---|
 | A moving hand in the same place as in the frame before (worn, same gestures) | 35-36 % of the frames | 0 % |
 | Time with the position of the hands tracked (same rounds) | 62 and 91 % | 100 % |
-| Head position against its own rotation, while turning | 19 to 35 ms late (four rounds) | in step, 2 to 11 ms ahead (one round) |
+| Head position against its own rotation, while turning | 19 to 25 ms late (two rounds) | 5 to 9 ms ahead (one round) |
 | From the wake of the game to the refresh that shows its frame | 18.5 ms | 14.0 ms |
-| Frames repeated or lost, worn | 0.5 to 4.4 % | 0.07 to 0.17 % |
+| Refreshes of the panel without a new frame of the game, worn | 0.5 to 2.6 % (17 rounds, several settings; 1.1 to 2.6 % in the three with the settings above) | 0.01 to 0.7 % (four rounds) |
 | Lost frames when a test program stalls on purpose, 12 stalls of 50 ms | 46 | 47 |
-| Processor, headset still, nobody wearing, no controllers, game's Wine included | 195 % of a core | 55 % of a core |
+| Processor, headset still, nobody wearing, no controllers, game's Wine included, our side with the earlier lenses and a head prediction of 60 ms | 195 % of a core | 55 % of a core |
 | Processor, worn, with controllers | not measured | 115 % of a core |
-| Memory, without game or Steam | 0.2 GB | 1.7 GB |
+| Memory, without game or Steam, same test | 0.2 GB | 1.7 GB |
 | Change of game, from the order to the first frame of the next | 75 ms, both loaded ([159](159-where-the-change-of-game-spends-its-time.md)) | 6.7 and 10.5 s: it closes one game and opens the other (one run each, nobody wearing) |
 
 *Hands* means the controllers. *Worn*: somebody had the headset on and played. *62 and 91 %*: one figure per hand. *Wake*: the moment the runtime lets the game start a frame.
 
 **What the wearer said.** Oasis was never judged blind; several of our rounds were. Oasis: everything right, the controllers' lights clearly brighter, and hands that looked as if they had a pleasant motion blur. This stack:
-good when slow; hands jump when they move fast or far. We think the motion blur is this, and not an effect
+mostly good when slow, though in some rounds small jumps were visible even then; hands jump when they move fast or far. We think the motion blur is this, and not an effect
 added by Oasis: its hand advances in every frame and ours stands still in one of three. Nobody has filmed the panel to confirm it.
 
 ## How each figure was taken
 - **Hands per frame:** an OpenXR layer that writes what the game receives, the same file on both sides, 2 minutes of the same gestures. Counted while the hand moves 3 to 12 mm per frame.
 - **Head position against rotation:** when the head turns, the eye travels on an arm from the neck. The delay is the shift between turn and travel that fits best. Moving the
-  data 20 ms on purpose moves the answer by 16 to 23 ms. Ours is the pose given to the game for the moment the frame is seen; Oasis' is the pose at the moment of asking, so part of the difference may be ours to explain. Of four
-  Oasis rounds only one had enough turning and a good fit.
+  data 20 ms on purpose moves the answer by 16 to 23 ms. **It is not the same question on both sides:** ours is the
+  pose predicted for the moment the frame is seen, Oasis' is the pose at the moment of asking. That can make ours look later than it is; how much is not measured. Of four Oasis rounds
+  one had enough turning and a good fit; another, with a poorer fit, gave 11 to 17 ms ahead. Two rounds of ours with older settings gave 21 to 35 ms late.
 - **Wake to refresh:** Monado's metrics file, and SteamVR's frame timing. Different meters.
-- **Lost frames:** Monado's repeated app frames, and SteamVR's dropped frames. Reprojection was off. The two counters gave almost the same figure for the same provoked stalls, which is why the worn percentages are shown side by side.
+- **Refreshes without a new frame:** the same count on both sides, without the first 30 s and the last 5 s of each round. Ours from Monado's metrics file; Oasis' from the times of
+  SteamVR's frames, which agrees with its own counters (dropped plus extra presents). SteamVR's asynchronous reprojection and motion smoothing were off; Monado's rotational timewarp was on, as by default.
 
 ## Not measured
 - How long Oasis takes from a picture to a position: it gives no times.
@@ -68,6 +70,7 @@ added by Oasis: its hand advances in every frame and ours stands still in one of
 
 ## What we take from it
 1. The hand that stands still has a likely cause, reproduced in a simulation, and a candidate fix ([03](03-controllers.md#open)), not worn yet.
-2. Large jumps of the hand are lost tracking. Windows drives the controllers' lights in time with the cameras; we do not ([re-windows/04](re-windows/04-led-model.md)). Lights in step with the cameras, or simply always on, have never been tried here.
-3. The head's position is late, we think, mostly because of our own filter (48 ms at its usual setting, 16 with a faster one). The wearer preferred the slow one in both blind pairs: the noise has to go down first.
+2. Large jumps of the hand are lost tracking. Windows drives the controllers' lights in time with the cameras; we do not ([re-windows/04](re-windows/04-led-model.md)). We tried sending Windows' light command without the timing and tracking
+   got much worse ([126](126-constellation-blob-ownership.md), which also found that brightness was not the limit near the headset). In step with the cameras, or simply always on, it has never been tried here.
+3. The head's position is late, we think, mostly because of our own filter (the delivered position against the raw tracker: 48 ms behind at its usual setting, 16 with a faster one; a different measure from the one in the table). The wearer preferred the slow one in both blind pairs: the noise has to go down first.
 4. Keeping several games loaded, and the memory, are where this stack is ahead.

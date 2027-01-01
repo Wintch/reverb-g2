@@ -96,8 +96,8 @@ perfect. Share of the time with a position newer than 0.12 s by turn rate: at 12
   fewer frames, and a shorter exposure does not help (500, 1000 and 2000 us tried).
 - **The hand stands still in some frames while it moves.** Worn, SUPERHOT, 2027-01-01, with `WMR_CONTROLLER_POS_HORIZON_MS=35`: 35-36 % of the
   frames of a moving hand had the same position as the frame before. Oasis, same game and gestures: 0 %. The cameras place the hand 30 times
-  a second, the newest position is 36 to 84 ms old (median 51) when a game asks, and the horizon stops the prediction before the next one
-  arrives. A simulation on recorded positions gives the same share, and 13 % with a horizon of 60.
+  a second, the newest position is mostly 36 to 84 ms old (5th to 95th percentile, median 51) when a game asks, and the horizon stops the prediction before the next one
+  arrives. A simulation on recorded positions, somewhat older than those, gives the same share, and 13 % with a horizon of 60.
 - **Angular velocity** is given in world space since patch 0159 (predicted orientation at 33 ms over 4 rad/s: median error
   16.1 degrees before, 1.7 after, on recordings). No wearer has judged it.
 - **A headset that drops off the USB bus** gets its sensors back (patch 0160), not its tracking cameras: restart
