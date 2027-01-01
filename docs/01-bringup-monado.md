@@ -23,7 +23,7 @@ git clone --recursive https://gitlab.freedesktop.org/monado/monado.git
 
 The Monado patch series is applied by `scripts/bootstrap-lab.sh sources`, which reads
 `patches/monado/applies-on-base.txt` and applies each listed patch on the pinned base
-(`main@735e29e4e`); all 76 apply cleanly. See `patches/monado/README.md`. Then build:
+(`main@735e29e4e`); all 77 apply cleanly. See `patches/monado/README.md`. Then build:
 
 ```bash
 cd monado

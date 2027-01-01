@@ -52,7 +52,7 @@ Per-title notes, hand tilt values and faults are in [23](23-game-compatibility.m
 
 [Oasis](https://github.com/mbucchia/Oasis-Driver-for-Windows-Mixed-Reality) runs Microsoft's Windows driver inside SteamVR
 through a Wine bridge. Its column is what we measured on 2026-10-03/04 with NVIDIA 595.71.05 ([138](138-oasis-ignition-system-bt-controllers.md),
-[140](140-games-and-approach-comparison.md)); newer builds were not tried. **There is no A/B with the same scene, settings and day.**
+[140](140-games-and-approach-comparison.md)); newer builds were not tried. **There was no A/B with the same scene, settings and day** when this was written; a first one, on another machine, is in [160](160-this-stack-and-oasis-measured.md).
 
 | Aspect | This project | Oasis | Better today (our judgement, no A/B) |
 |---|---|---|---|

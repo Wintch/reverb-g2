@@ -1,0 +1,62 @@
+From 6992c309c5902e4639ce2760ce18a11f57c6d37a Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 23:38:48 -0300
+Subject: [PATCH] d/wmr: Use the lens of the right camera for the third and
+ fourth images
+
+The G2v2 delivers the images of HT3 and HT2 in third and fourth place. The
+extrinsics were crossed for that, the intrinsics and the distortion were not,
+so each side camera was used with the lens of the other one, both for head
+tracking and for the controllers. WMR_SIDE_CAMERA_INTRINSICS=0 gives the old
+behaviour back.
+
+Measured on recordings: reprojection error between a front and a side camera
+goes from about 2.6 to 0.6 px. Worn, one blind pair in SUPERHOT VR
+(2027-01-01): the wearer found the head much better with this, the hands the
+same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/xrt/drivers/wmr/wmr_hmd.c | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/src/xrt/drivers/wmr/wmr_hmd.c b/src/xrt/drivers/wmr/wmr_hmd.c
+index 4e2769973..c88d6f27e 100644
+--- a/src/xrt/drivers/wmr/wmr_hmd.c
++++ b/src/xrt/drivers/wmr/wmr_hmd.c
+@@ -78,6 +78,11 @@
+ //! Specifies whether the user wants to use a SLAM tracker.
+ DEBUG_GET_ONCE_BOOL_OPTION(wmr_slam, "WMR_SLAM", true)
+ 
++//! The third and fourth images of the G2v2 come from the cameras that its calibration calls HT3 and
++//! HT2. The extrinsics were already crossed for that, the intrinsics and the distortion were not, so each
++//! side camera was used with the lens of the other one. Set to 0 to get the old behaviour back.
++DEBUG_GET_ONCE_BOOL_OPTION(wmr_side_camera_intrinsics, "WMR_SIDE_CAMERA_INTRINSICS", true)
++
+ //! Whether to start tracking-camera streaming. With cameras off, SLAM and hand tracking
+ //! are disabled and the headset runs orientation-only from the IMU. Lets a headset whose
+ //! cameras fail to start (or whose user needs neither) run at all instead of aborting.
+@@ -1849,9 +1854,19 @@ static struct t_camera_calibration
+ wmr_hmd_get_cam_calib(struct wmr_hmd *wh, int cam_index)
+ {
+ 	struct t_camera_calibration res;
+-	struct wmr_camera_config *wcalib = wh->config.tcams[cam_index];
++	int src = cam_index;
++
++	if (wh->config.tcam_count == 4 && (cam_index == 2 || cam_index == 3) &&
++	    debug_get_bool_option_wmr_side_camera_intrinsics()) {
++		src = cam_index == 2 ? 3 : 2; // Same cross as the extrinsics, see wmr_hmd_fill_slam_cams_calibration()
++	}
++
++	struct wmr_camera_config *wcalib = wh->config.tcams[src];
+ 	struct wmr_distortion_6KT *intr = &wcalib->distortion6KT;
+ 
++	WMR_INFO(wh, "Camera %d uses the lens of calibration block %d: centre %.4f %.4f, focal %.4f %.4f", cam_index, src,
++	         intr->params.cx, intr->params.cy, intr->params.fx, intr->params.fy);
++
+ 	res.image_size_pixels.h = wcalib->roi.extent.h;
+ 	res.image_size_pixels.w = wcalib->roi.extent.w;
+ 	res.intrinsics[0][0] = intr->params.fx * (double)wcalib->roi.extent.w;
+-- 
+2.47.3
+

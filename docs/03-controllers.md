@@ -20,12 +20,12 @@ hand tilt) and Blast the Past (tilt 0); [the full list](23-game-compatibility.md
 
 ## Set it up
 
-1. **Build.** On Monado 735e29e4e, apply the 76 patches of
+1. **Build.** On Monado 735e29e4e, apply the 77 patches of
    [applies-on-base.txt](../patches/monado/applies-on-base.txt) and then the 81 of
    [controllers-6dof/applies-on-series.txt](../patches/monado/controllers-6dof/applies-on-series.txt), with plain `git am`:
 
    ```bash
-   dir=/path/to/reverb-g2/patches/monado/controllers-6dof   # run inside the Monado tree, after the 76
+   dir=/path/to/reverb-g2/patches/monado/controllers-6dof   # run inside the Monado tree, after the 77
    grep -v '^#' "$dir/applies-on-series.txt" | sed "s|^|$dir/|" | xargs git am
    ```
 2. **Adapter.** Bond the controllers to a host Bluetooth adapter ([136](136-g2-controllers-system-bluetooth.md)) and put
