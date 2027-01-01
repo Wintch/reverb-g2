@@ -190,7 +190,7 @@ solve-yaw anchoring, the LED pulse-train command, stick autocenter (`WMR_STICK_A
 | 0121 | Tests build on a tree with constellation tracking | | |
 | 0122 | `WMR_CONTROLLER_POS_HORIZON_MS`: bounded position prediction (`_MAX_SPEED_CM_S`, `WMR_CONTROLLER_VEL_TAU_MS`); by pingpongcat | off | yes (50) |
 | 0123 | `WMR_CONTROLLER_PRIOR_VELOCITY`: move the tracker's prior with the hand; by pingpongcat | off | not worn |
-| 0124 | `WMR_CONTROLLER_IMU_BRIDGE_MS`: carry the hand through optical gaps with its IMU; by pingpongcat | off | not worn |
+| 0124 | `WMR_CONTROLLER_IMU_BRIDGE_MS`: carry the hand through optical gaps with its IMU; by pingpongcat | off | not worn; leave it off, a held hand can end up more than 1 m away |
 | 0125, 0126 | A disconnected controller forgets positions and heading lock; position output locking | always | disconnect path not worn |
 | 0127 | Log the reported pose of each controller by name | always | |
 | 0128 | Lock the constellation data recorder | always | |

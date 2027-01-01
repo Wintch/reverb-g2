@@ -15,10 +15,10 @@ Short version (2026-12-30): **Oasis tracked better in our separate tests (no A/B
 | Title (AppID) | VR API | Result | Notes |
 |---|---|---|---|
 | Propagation VR (1363430) | OpenVR | **works** | tracking, mapping and rumble good; felt below 90 fps at maximum quality (not measured) |
-| Half-Life: Alyx (546560) | OpenVR (native Linux) | **works** | first run suffered from shader compilation; later runs good, 1.6-3.5 % dropped frames across three runs, 0 reprojected; waist-in-floor until Room Setup was redone (standing only) |
+| Half-Life: Alyx (546560) | OpenVR (native Linux) | **works** | first run suffered from shader compilation; later runs good, 1.6-3.5 % dropped frames across three runs, 0 reprojected (reprojection was off); waist-in-floor until Room Setup was redone (standing only) |
 | Batman: Arkham VR (502820) | OpenVR | **works** | needed a manual controller reassignment; its prefix first had to move off NTFS |
 | SUPERHOT VR (617830) | OpenXR (Unity plugin) | **works** | needed the OpenXR runtime JSON pointed at SteamVR (docs/139 F6) |
-| The Lab (450390) | OpenVR | **works** | 1.8 % dropped, 0 reprojected over about 7 minutes, including a hub bounce |
+| The Lab (450390) | OpenVR | **works** | 1.8 % dropped, 0 reprojected (reprojection was off) over about 7 minutes, including a hub bounce |
 | I Expect You To Die (587430) | OpenVR + SteamVR Input | VR ok, **controllers dead** | Oasis ships a binding for a renamed action set; repaired with `scripts/oasis-binding-fix.py`, not yet verified in play |
 | DOOM VFR (650000) | OpenVR (Wine) | **fails** | the game itself dies in `vkAcquireNextImageKHR` (`VK_ERROR_OUT_OF_DATE_KHR`) on its desktop window; cause not found |
 | Blade Runner 9732 (non-Steam) | OpenVR (Unity 2017) | **starts, no VR verdict** | registers with vrserver (it never did with Monado/xrizer) but SteamVR files it as a 2D desktop game and the Steam client crashes |
@@ -60,7 +60,7 @@ Ours as of 2026-12-30; Oasis as of 2026-10-03/04. No same-scene A/B was run.
 | OpenVR titles | xrizer translates OpenVR to OpenXR; each title can expose a new bug (The Lab needed fixes, patches 0020-0025) | real SteamVR: games see a standard runtime, and Alyx, Propagation, The Lab, Batman ran without runtime fixes |
 | OpenXR titles | Monado native | works once the Monado runtime JSON that 49 launch options pin points at SteamVR |
 | Input mapping | xrizer profiles plus our mapping notes | SteamVR Input with per-game bindings shipped by Oasis; a game update that renames an action set silently kills input (I Expect You To Die) |
-| Frame delivery | 90 Hz with head and hands in 6DoF, 0.4-15 % repeated refreshes depending on title and pacer margin ([155](155-release-1.md)). In August, heavy sessions ran at 30-40 fps | 90 fps target held: 1.6-3.5 % dropped, 0 reprojected in the runs we measured. SteamVR's counter, not comparable with ours |
+| Frame delivery | 90 Hz with head and hands in 6DoF, 0.4-15 % repeated refreshes depending on title and pacer margin ([155](155-release-1.md)). In August, heavy sessions ran at 30-40 fps | 90 fps target held: 1.6-3.5 % dropped, 0 reprojected (reprojection was off) in the runs we measured. SteamVR's counter, not comparable with ours |
 | Floor / recenter | our global recenter patch; eye height set with `XRT_RECENTER_HEAD_HEIGHT` and `monado-ctl -c` (patch 0156, worn in two games); without it the origin is where tracking started | SteamVR Room Setup (standing only, controller on the real floor) |
 | Headset audio | both speakers and the microphone verified on 2026-12-30; drops with the headset's USB2 branch | works through the same USB audio; speaker flips whenever the headset hub bounces |
 | Presence, thermal telemetry, dashboard | ours; used on the August to September launch, not re-checked in the containers | none; SteamVR kiosk settings only |

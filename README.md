@@ -301,6 +301,7 @@ Method, diagnostics, upstream
 | [06](docs/06-known-issues.md) | What does not work and why, with evidence |
 | [28](docs/28-log-map.md), [29](docs/29-source-map.md) | Where every log lives; every repo and thread this depends on |
 | [32](docs/32-measurement-toolkit.md), [42](docs/42-diagnostic-playbook.md) | The measurement toolkit and how the tracking bugs were found |
+| [45](docs/45-display-artifact-diagnosis.md) | How to tell display artifacts apart. Never run; one step needs a 240 fps camera, which this rig does not have |
 | [10](docs/10-resources.md) | External resources |
 | [17](docs/17-publishing.md) | Preparing this repo for publication |
 | [18](docs/18-monado-upstreaming.md) | Upstreaming the Monado patches, MR status |

@@ -115,7 +115,10 @@ Options marked (6DoF series) need `patches/monado/controllers-6dof/` and are not
 | `XRT_METRICS_FILE`, `XRT_METRICS_EARLY_FLUSH` | n/a | unset, false | Per-frame metrics file, readable live with early flush; `scripts/parse-metrics.py` counts repeated app frames from it | To count lost frames (docs/32) |
 | `XRT_RECENTER_HEAD_HEIGHT` | space overseer (patch 0156, `controllers-6dof`) | 0 (off) | Eye height in metres: a recentre (`monado-ctl -c`) also sets the floor (docs/23) | Yes, per wearer |
 | `U_PACING_LIVE_STATS` | n/a | false | Per-frame pacing stats | Yes, tracing mode |
-| `U_PACING_COMP_*` (offset/margin/time-fraction) | n/a | driver defaults | Compositor-side pacing tuning | No; no evidence they matter |
+| `U_PACING_COMP_PRESENT_TO_DISPLAY_OFFSET_MS` | u_pacing_compositor_fake.c | 4 | Assumed time from the refresh to the light. It changes the moment poses are predicted for, not the delay itself | 10 under test since 2027-01-01, preferred over 15 in one blind pair |
+| `U_PACING_COMP_*` (margin/time-fraction) | n/a | driver defaults | Compositor-side pacing tuning | No; no evidence they matter |
+| `SLAM_PRED_POSITION_HORIZON_MS` | SLAM tracker | see [130](130-position-horizon-sweep-2026-09-23.md) | Longest prediction of the head position. At 60 it held the head still in part of the frames | 100 preferred worn and blind, 2027-01-01, SUPERHOT |
+| `WMR_CONTROLLER_POS_HORIZON_MS` | wmr_controller_base.c | 0 (off) | Longest prediction of the hand position past the newest solve. Too short and the hand stands still in some frames ([03](03-controllers.md)); 80 overshot | 50 published; 35 under review |
 
 ## 5. xrizer knobs
 

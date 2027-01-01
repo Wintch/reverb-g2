@@ -94,6 +94,10 @@ perfect. Share of the time with a position newer than 0.12 s by turn rate: at 12
 - **Past 65 cm** the hand is mostly lost.
 - **Fast movement** loses the hand even close to the headset; it recovers quickly. At 1-2 m/s the optical tracker solves far
   fewer frames, and a shorter exposure does not help (500, 1000 and 2000 us tried).
+- **The hand stands still in some frames while it moves.** Worn, SUPERHOT, 2027-01-01, with `WMR_CONTROLLER_POS_HORIZON_MS=35`: 35-36 % of the
+  frames of a moving hand had the same position as the frame before. Oasis, same game and gestures: 0 %. The cameras place the hand 30 times
+  a second, the newest position is 36 to 84 ms old (median 51) when a game asks, and the horizon stops the prediction before the next one
+  arrives. A simulation on recorded positions gives the same share, and 13 % with a horizon of 60.
 - **Angular velocity** is given in world space since patch 0159 (predicted orientation at 33 ms over 4 rad/s: median error
   16.1 degrees before, 1.7 after, on recordings). No wearer has judged it.
 - **A headset that drops off the USB bus** gets its sensors back (patch 0160), not its tracking cameras: restart
@@ -435,7 +439,13 @@ constant offset closes the figure, drift does not.
 
 ## Open
 
-- Reach past 65 cm, near hands, fast movement.
+- Reach past 65 cm, near hands, fast movement. Leads, none of them finished:
+  - a fixed delay taken off the time asked for, instead of a short horizon. Simulated with 20 ms and a horizon of 60: 2 % of frames standing still
+    at medium speed, half the shake. Built, not worn. It does nothing for the large jumps, which are lost tracking;
+  - a shifted search for fast hands: helps the right hand on recordings, leaves gaps on the left;
+  - camera gain: it buys reach and costs solve quality ([59](59-tracking-volume-and-scale-protocols.md)); not tried with the 2000 us exposure;
+  - how far ahead to predict, on recordings: [125](125-controller-6dof-root-cause-and-plan.md) for the hands, [130](130-position-horizon-sweep-2026-09-23.md) for the head;
+  - hare_ware's newer tracker: [135](135-hare-ware-new-constellation-branch-first-test.md), [143](143-hare-ware-clock-fix-desk-ab.md).
 - Why a device sometimes owns no blobs ([126](126-constellation-blob-ownership.md)) and the yaw ghost
   ([125](125-controller-6dof-root-cause-and-plan.md)).
 - Vibration: over host Bluetooth, how to stop it is unknown ([136](136-g2-controllers-system-bluetooth.md)); over the

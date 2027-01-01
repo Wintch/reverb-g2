@@ -109,7 +109,7 @@ recording on, took about 30-35 s (script timestamps, not a benchmark).
 - **Idle:** the panel at 90 Hz with no title draws about 60 W of GPU (measured earlier, [83](83-calibration-knobs.md)). Stop Monado when not playing.
 
 **Not measured:** CPU use of the current stack in a title, CPU package or wall power for the titles above, and **any comparison of
-power, CPU or frames with Oasis or Windows.** Oasis frame figures exist (1.6-3.5 % dropped in Half-Life: Alyx, 1.8 % in The Lab, 0 reprojected),
+power, CPU or frames with Oasis or Windows.** Oasis frame figures exist (1.6-3.5 % dropped in Half-Life: Alyx, 1.8 % in The Lab, 0 reprojected, because reprojection was off in those runs),
 but they come from SteamVR's counter; do not set them against "repeated refreshes".
 
 **Comparison protocol (not run yet):**

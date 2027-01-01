@@ -1,6 +1,6 @@
 # 45: Display-chain artifact diagnosis, the late color fill-in symptom
 
-> **Status: protocol designed, never executed.** Nothing below has been run on the headset.
+> **Status: protocol designed, never executed.** Nothing below has been run on the headset. Step 3 is blocked on this rig: no high-speed camera and no photodiode ([32](32-measurement-toolkit.md)). Steps 0 to 2 need only the headset and a wearer.
 > The synthetic test patterns exist (`patches/hello_xr-player/0017`, `HELLO_XR_TEST_PATTERN`) but
 > are not verified in-headset. Start at "The protocol" and work down in order; Step 0 costs
 > nothing and should never be skipped.
@@ -109,7 +109,7 @@ interior fill as Step 1, worn, turning the head across it. If the edge settles i
 the interior fill catches up a beat later, geometry (reprojection/tracking) is on time and color
 (panel electronics) is late, confirming 2.1 over 2.2 within a single test object.
 
-### Step 3: head-locked frame-counter patch + high-speed phone camera
+### Step 3: head-locked frame-counter patch + high-speed phone camera (blocked here: no such camera)
 
 **Purpose: turn the subjective report into a frame count.** Render a small head-locked patch (a
 fixed screen location, easy to keep framed) showing a monotonically increasing frame number next

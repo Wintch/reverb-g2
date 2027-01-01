@@ -2,8 +2,7 @@
 
 Purpose: keep the headset ready between games, give every game the same way out, and explain why a whole round had no sound.
 For: whoever runs a round of games on [docs/156](156-several-games-loaded-at-once.md). Status: works in the lab. The changes between games
-were worn; leaving to the room with the menu button was tested with nobody wearing the headset: the command that the button
-gives was sent from a terminal, and nobody pressed the button.
+were worn, and so was leaving to the room, with four short presses of the Windows button.
 
 **What is published:** patch 0026 of [`patches/hello_xr-player`](../patches/hello_xr-player/README.md) (the room and the wear sensor), the Monado patches of
 [docs/156](156-several-games-loaded-at-once.md), which need a build with `CONTROLLERS_6DOF=1`, and `monado-ctl`. **What is not:** the program that reads the buttons, the return to the room, the automatic
@@ -18,7 +17,7 @@ They are read from the controllers' own reports, next to Monado, so they work th
 | Windows, one short press | recentre the view |
 | Windows, two or three short presses | the next game |
 | Menu (three lines), short press | the game's own menu, untouched |
-| **Menu, held 1.2 s** | **leave the game, back to the standby room** |
+| **Windows, four short presses** | **leave the game, back to the standby room** (worn 2026-12-31). Holding Menu 1.2 s did this before; it is off unless `MENU_HOLD=1` |
 
 - **Do not hold the Windows button**: that switches the controller off.
 - SUPERHOT VR: its pause menu is the menu button of the *left* controller. This was confirmed worn through xrizer, and has not been

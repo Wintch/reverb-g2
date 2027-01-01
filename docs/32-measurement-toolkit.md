@@ -102,7 +102,7 @@ little-endian u16.
 | `python3-matplotlib` | Plots of drift and pacing as evidence in the docs. Right now every result in this project is a number in prose; a drift curve is far more legible than "0.72 m at 60 s" | apt |
 | `linux-perf` | Profile *where* Monado's 2.3 cores go (the total and thread count alone do not name the functions). This is the direct instrument for the CPU-budget question (see "Process-level profiling" below for the perf and gdb recipes) | apt |
 | `gnuplot-nox` | Lighter alternative to matplotlib for quick ASCII/PNG plots from the CSVs | apt |
-| A high-speed camera (a phone's 240 fps slow-mo is enough) | **Motion-to-photon latency**, the one number that would close the ghosting question directly instead of by inference. Point it at the panel with a moving marker in view and count frames between physical motion and displayed motion | free, needs a phone and a rig |
+| A high-speed camera (a phone's 240 fps slow-mo is enough) | **Motion-to-photon latency**, the one number that would close the ghosting question directly instead of by inference. Point it at the panel with a moving marker in view and count frames between physical motion and displayed motion | free, needs a phone and a rig. **Blocked on this rig (2027-01-01): no 240 fps camera and no photodiode.** Partial substitute in software: wake to refresh from `XRT_METRICS_FILE`. It does not measure light |
 
 `docs/45-display-artifact-diagnosis.md` is the display-chain diagnosis protocol (strobe
 crosstalk vs. reprojection vs. warm-up ghosting), built around the missing high-speed-camera
@@ -168,7 +168,7 @@ N-1 was consumed by the compositor tick, and `gpu_done(N) − delivered(N)` ≈ 
 running a frame ahead. The column is not a measurement of GPU work; and the app pacer feeds it
 into `calc_app_period()` (period doubling) and the pipelined engage test, which is how a title
 with the GPU at 25-54% got paced to 45 fps. Instrument that caught it: the `Delivered frame`
-count below, read against `nvidia-smi` power at two render scales.
+count below, read against `nvidia-smi` power at two render scales. `U_PACING_APP_EXCLUDE_SLOT_WAIT=1` (patch 0133) takes that hold off; it was tried and late frames did not change ([03](03-controllers.md)). With it on (2027-01-01, SUPERHOT, worn) the time from delivered to done still had a median near 11 ms, and why is open.
 
 **The real app frame rate**, until a script wraps it:
 
