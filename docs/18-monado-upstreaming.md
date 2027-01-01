@@ -289,7 +289,7 @@ WMR code paths are untested on a headset, and the hand-tracking branch was not c
 !2969 build. The tests ran on the unstacked !3004 rebase (`rebase-3004-20261209`); the stacked
 branch has an identical tree (same `git rev-parse <branch>^{tree}`).
 
-**Lab patch series** (`patches/monado`, 76 patches; `scripts/check-series-apply.sh`): on its pin
+**Lab patch series** (`patches/monado`, 76 patches at the time, 77 since 2027-01-01; `scripts/check-series-apply.sh`): on its pin
 `735e29e4e` it applies 74 clean + 2 by 3-way merge, none skipped (corrected 2026-12-27: those two failed on a fresh clone; now 76 clean). On current `main` it applies
 23 clean + 3 by 3-way merge = 26 of 76, 50 skipped. Failures cascade, because patches are applied
 cumulatively, which inflates that number; a per-patch heuristic (patch context lines against
