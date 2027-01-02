@@ -130,7 +130,8 @@ First tried with nobody wearing the headset:
 | Interkosmos (Unreal 4.14) | resumed after 9.6 minutes |
 | I Expect You To Die (Unity) | resumed after 9.7 minutes |
 | **Propagation VR (Unreal 4.24)** | **closed when resumed** after about 10 s, with a Direct3D device error (`887A0007`): use `IPC_PAUSE_HIDDEN_APP`, see [below](#a-title-that-cannot-be-frozen-0162) |
-| Blast the Past, Droid Repair Bay | not tried |
+| **Blast the Past (Unreal)** | **closed when resumed** after 12.5 minutes, worn, with `LowLevelFatalError` in `RenderingThread.cpp` line 1107 (2027-01-02); loaded behind and left hidden without freezing it, it was shown twice with no trouble; coming back to it after playing it was not tried |
+| Droid Repair Bay | not tried |
 
 **Then worn, the "three frozen" round**, for about 5 minutes: SUPERHOT VR, Interkosmos and I Expect You To Die, all loaded and two of them frozen, five
 times round. The wearer's verdict: everything worked well.

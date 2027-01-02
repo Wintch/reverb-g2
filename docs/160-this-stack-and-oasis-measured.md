@@ -45,7 +45,7 @@ flowchart TB
 | Processor, headset still, nobody wearing, no controllers, game's Wine included, our side with the earlier lenses and a head prediction of 60 ms | 195 % of a core | 55 % of a core |
 | Processor, worn, with controllers | not measured | 115 % of a core |
 | Memory, without game or Steam, same test | 0.2 GB | 1.7 GB |
-| Change of game, from the order to the first frame of the next | 75 ms, both loaded ([159](159-where-the-change-of-game-spends-its-time.md)) | 6.7 and 10.5 s: it closes one game and opens the other (one run each, nobody wearing) |
+| Change of game, from the order to the first frame of the next | 75 ms, both loaded ([159](159-where-the-change-of-game-spends-its-time.md)) | 9.4 and 11.2 s, of which 3.2 and 5.0 s with no game frame at all: it closes one game and opens the other (one run each, nobody wearing). Corrected on 2027-01-02: the 6.7 and 10.5 s given before are when the next game first shows up in the compositor's records (`pid` column of its frame timing), and its first frame comes later |
 
 *Hands* means the controllers. *Worn*: somebody had the headset on and played. *62 and 91 %*: one figure per hand. *Wake*: the moment the runtime lets the game start a frame.
 
