@@ -1,4 +1,4 @@
-From fb8579f430d6a86b117c624952478b4f89b46310 Mon Sep 17 00:00:00 2001
+From ba271bca5b3a30609257cbf90661e5d7d2089360 Mon Sep 17 00:00:00 2001
 From: brunduk <7455947+Wintch@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 05:26:37 -0300
 Subject: [PATCH 1/2] HP Reverb G2: the reverb-g2 series on Monado 26.0.0
@@ -60,7 +60,7 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
  src/xrt/drivers/wmr/wmr_camera.c              |  393 ++-
  src/xrt/drivers/wmr/wmr_camera.h              |   15 +
  src/xrt/drivers/wmr/wmr_config.c              |   17 +
- src/xrt/drivers/wmr/wmr_controller_base.c     | 3074 ++++++++++++++++-
+ src/xrt/drivers/wmr/wmr_controller_base.c     | 3073 ++++++++++++++++-
  src/xrt/drivers/wmr/wmr_controller_base.h     |  392 ++-
  src/xrt/drivers/wmr/wmr_controller_hp.c       |  336 +-
  src/xrt/drivers/wmr/wmr_controller_og.c       |   20 +-
@@ -110,7 +110,7 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
  tests/tests_wmr_start_shim.h                  |   49 +
  tests/tests_wmr_tilt_recovery.cpp             |  297 ++
  tests/wmr_fake_hid.hpp                        |  249 ++
- 77 files changed, 14892 insertions(+), 369 deletions(-)
+ 77 files changed, 14891 insertions(+), 369 deletions(-)
  create mode 100644 src/xrt/auxiliary/bindings/rebindings/90-motion_controller_wmr.json
  create mode 100644 src/xrt/drivers/wmr/wmr_ctrl_exposure.c
  create mode 100644 src/xrt/drivers/wmr/wmr_ctrl_exposure.h
@@ -535,7 +535,7 @@ index 7674f7766..ef3be1e9c 100644
  m_imu_3dof_update(struct m_imu_3dof *f,
                    uint64_t timestamp_ns,
 diff --git a/src/xrt/auxiliary/tracking/t_tracker_slam.cpp b/src/xrt/auxiliary/tracking/t_tracker_slam.cpp
-index c32aeef39..8665165bb 100644
+index c32aeef39..f83a9e17e 100644
 --- a/src/xrt/auxiliary/tracking/t_tracker_slam.cpp
 +++ b/src/xrt/auxiliary/tracking/t_tracker_slam.cpp
 @@ -47,8 +47,11 @@
@@ -702,7 +702,7 @@ index c32aeef39..8665165bb 100644
 +		//! frame-to-frame VIO position noise (mm), and a 25-50 ms decay against a 33 ms anchor
 +		//! period never lets one correction settle before the next uncorrelated one lands --
 +		//! the spread built to hide a step instead replays the noise at camera rate (the
-+		//! wearer's "jitter en movimientos lentos"). Averaging the input rejects that noise at
++		//! wearer reported jitter in slow movements). Averaging the input rejects that noise at
 +		//! the cost of a moving average's group delay, (N-1)/2 anchor periods (N=3: one
 +		//! period, ~33 ms), on the correction only, not on the predicted motion.
 +		int avg_n = 1;
@@ -908,7 +908,7 @@ index c32aeef39..8665165bb 100644
 +		 * Position and orientation get their own minimum cutoff because only the
 +		 * ORIENTATION one was validated away from the default here: with
 +		 * one_euro_before_predict on, the wearer swept it live and settled on 20 Hz
-+		 * ("casi perfecto", a few pixels of residual shimmer), while position stayed at
++		 * (reported as almost perfect, a few pixels of residual shimmer), while position stayed at
 +		 * the original M_PI. Shipping a single shared value would have silently changed a
 +		 * second thing nobody looked at.
 +		 *
@@ -1581,8 +1581,8 @@ index c32aeef39..8665165bb 100644
 +	// docs/80's own "possible future refinement (untested)" note named this exact idea.
 +	//
 +	// SLAM_PRED_POSITION_MAX_SPEED_CM_S: physical speed clamp on that extrapolated velocity.
-+	// Found live 2026-08-27 on the first wearer test of this horizon (50ms): "1-2-3 metros
-+	// fuera de la cabina" after a few fast turns. The session's own tracking.csv showed why --
++	// Found live 2026-08-27 on the first wearer test of this horizon (50ms): the view ended
++	// 1 to 3 metres outside the cabin after a few fast turns. The session's own tracking.csv showed why --
 +	// raw SLAM anchor-to-anchor speed is p50 0.04 m/s, p99 1.66 m/s (plausible), but
 +	// p99.9 = 81 m/s and max = 127 m/s, i.e. ~0.2% of anchors are re-localization jumps, not
 +	// motion. 127 m/s x 50 ms = 6.4 m in ONE frame. Full FREEZE (0097) never saw this because
@@ -4388,7 +4388,7 @@ index b75183ed7..214a985aa 100644
  
  	return true;
 diff --git a/src/xrt/drivers/wmr/wmr_controller_base.c b/src/xrt/drivers/wmr/wmr_controller_base.c
-index 9ef73e670..6570d342c 100644
+index 9ef73e670..002fc7e52 100644
 --- a/src/xrt/drivers/wmr/wmr_controller_base.c
 +++ b/src/xrt/drivers/wmr/wmr_controller_base.c
 @@ -28,12 +28,248 @@
@@ -4943,7 +4943,7 @@ index 9ef73e670..6570d342c 100644
  		uint8_t to_copy = fw_cmd_response.response.len;
  		if (data_pos + to_copy > data_end)
  			to_copy = data_end - data_pos;
-@@ -441,186 +912,2523 @@ read_controller_config(struct wmr_controller_base *wcb)
+@@ -441,186 +912,2522 @@ read_controller_config(struct wmr_controller_base *wcb)
  
  	WMR_DEBUG(wcb, "Parsed %d LED entries from controller calibration", wcb->config.led_count);
  
@@ -6238,7 +6238,7 @@ index 9ef73e670..6570d342c 100644
 +		double ax = s > 1e-6 ? q->x / s : 0.0;
 +		double ay = s > 1e-6 ? q->y / s : 0.0;
 +		double az = s > 1e-6 ? q->z / s : 0.0;
-+		WMR_INFO(wcb, "P_imu_me (%s): quat=(%.4f, %.4f, %.4f, %.4f) axis=(%.3f, %.3f, %.3f) angle=%.1f deg, pos=(%.4f, %.4f, %.4f) -- COMPUTED BUT NEVER APPLIED to this device",
++		WMR_INFO(wcb, "P_imu_me (%s): quat=(%.4f, %.4f, %.4f, %.4f) axis=(%.3f, %.3f, %.3f) angle=%.1f deg, pos=(%.4f, %.4f, %.4f) -- rotation applied only with WMR_CONTROLLER_IMU_TO_DEVICE or WMR_CONTROLLER_IMU_TO_DEVICE_RIGHT",
 +		         wcb->base.device_type == XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER ? "left" : "right",
 +		         q->x, q->y, q->z, q->w, ax, ay, az, angle_deg,
 +		         wcb->config.sensors.transforms.P_imu_me.position.x,
@@ -7483,9 +7483,8 @@ index 9ef73e670..6570d342c 100644
 +	wcb->constellation.tracker = tracker;
 +	os_mutex_unlock(&wcb->constellation.output_lock);
 +
-+	WMR_INFO(wcb, "Registered with constellation tracker (%d LEDs, device id %d) -- telemetry only, no effect "
-+	              "on the output pose yet",
-+	         wcb->config.led_count, wcb->constellation.device_id);
++	WMR_INFO(wcb, "Registered with constellation tracker (%d LEDs, device id %d)", wcb->config.led_count,
++	         wcb->constellation.device_id);
  
  	return true;
  }
@@ -7537,7 +7536,7 @@ index 9ef73e670..6570d342c 100644
 +	    head_origin != NULL ? head_origin : t_constellation_tracker_get_tracking_origin(tracker);
 +	wcb->base.supported.position_tracking = true;
 +
-+	u_var_add_gui_header(wcb, NULL, "Constellation tracking (telemetry only)");
++	u_var_add_gui_header(wcb, NULL, "Constellation tracking");
 +	u_var_add_ro_u64(wcb, &wcb->constellation.sample_count, "constellation.sample_count");
 +	u_var_add_ro_vec3_f32(wcb, &wcb->constellation.last_pose.position, "constellation.position_m");
 +	u_var_add_ro_u32(wcb, &wcb->constellation.last_metrics.matched_blob_count, "constellation.matched_blobs");
@@ -8040,7 +8039,7 @@ index b26c84b47..4b9176f92 100644
  wmr_controller_base_handle_imu_sample(struct wmr_controller_base *wcb,
                                        uint64_t time_ns,
 diff --git a/src/xrt/drivers/wmr/wmr_controller_hp.c b/src/xrt/drivers/wmr/wmr_controller_hp.c
-index 43ea47226..d6022e419 100644
+index 43ea47226..1da5e8118 100644
 --- a/src/xrt/drivers/wmr/wmr_controller_hp.c
 +++ b/src/xrt/drivers/wmr/wmr_controller_hp.c
 @@ -10,6 +10,7 @@
@@ -8075,8 +8074,8 @@ index 43ea47226..d6022e419 100644
 +// WMR_CONTROLLER_LEFT_GYRO_FIT (2026-08-17, T209 hybrid turntable+hand refit):
 +// WMR_CONTROLLER_LEFT_YAW_GYRO_INVERT above corrects the dominant sign flip on the left
 +// controller's yaw axis, but the wearer's own figure-8 test (T208) found a residual: the left
-+// gizmo "sigue acumulando algo y rotando de a poco drifteando sobre un eje fantasma medio
-+// combinado" -- a small cross-axis misalignment that a pure per-axis sign flip cannot remove,
++// gizmo kept accumulating something and rotating little by little, drifting about a phantom,
++// half-combined axis -- a small cross-axis misalignment that a pure per-axis sign flip cannot remove,
 +// because non-commutative integration of even a small axis tilt winds up over a multi-turn
 +// motion instead of cancelling. This flag replaces the sign-only correction with the full
 +// fitted left-to-right rotation matrix below (applied AFTER the Y-invert above, on top of it,
@@ -8306,7 +8305,7 @@ index 43ea47226..d6022e419 100644
 +		// deg -- within 0.4 deg of T209's OWN 140.6 deg phi_pitch/phi_yaw disagreement,
 +		// i.e. resolving the twist with real data moved it by almost exactly the size of the
 +		// ambiguity T209 already knew it had; noted as a striking numeric match, not claimed
-+		// as more than that. Data: ~vr/jack-in-wayland.log (rotated to .prev.log mid-session,
++		// as more than that. Data: that session's jack-in-wayland.log (rotated to .prev.log mid-session,
 +		// used as the complete, stable, zero-gap capture), T210 cradle session (2026-08-18),
 +		// roll pairs cross-checked against the T209 turntable segments (2026-08-17). Still
 +		// default off, for a live wearer A/B -- this is the first left-hand fit built with NO

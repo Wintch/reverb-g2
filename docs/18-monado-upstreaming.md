@@ -202,9 +202,10 @@ Nothing posted upstream. Published here as two patches on `v26.0.0`, [`patches/m
 
 - **What was done:** the 160 commits of this project (the published series and the controller tracking) merged onto `v26.0.0` (`bd5168b59`), with our controller tracking ported onto the
   constellation tracker that 26.0.0 brings. The published patches build and pass their 48 tests. The recording layout of the tracker changed in 26.0.0, so old recordings need a converter before a replay.
-- **Worn, 2027-01-02, three sessions:** SUPERHOT VR, Propagation VR, Blast the Past, I Expect You To Die, Interkosmos and Star Wars: Droid Repair Bay all ran, changing between loaded titles
+- **Worn, 2027-01-02, three sessions, not the patches as published:** the build was the first patch with unpublished lab changes on top (transitions between games, capture, and hand and LED
+  experiments); the second patch was not in it. SUPERHOT VR, Propagation VR, Blast the Past, I Expect You To Die, Interkosmos and Star Wars: Droid Repair Bay all ran, changing between loaded titles
   with a controller button (10 to 52 ms for the order). With everything loaded and no recording, 89.6 frames per second; with a title loading behind or the screen recorder on, 60 to 86.
-- **Against the old base, blind:** three rounds of 45 s in SUPERHOT VR; the wearer found them very similar. Hands with a tracked position: 97/94 % on the old base, 71/93 % and 83/92 % on 26.0.0,
+- **Against the old base, blind, with that same build:** three rounds of 45 s in SUPERHOT VR; the wearer found them very similar. Hands with a tracked position: 97/94 % on the old base, 71/93 % and 83/92 % on 26.0.0,
   with fewer jumps on 26.0.0. Too few rounds to name a winner.
 - **Found on the way:** five starts failed to register the controllers, all of them with the Bluetooth adapter plugged straight into the PC (other starts that way did register them); once it was back on a short USB
   extension, every later start of that night registered both.

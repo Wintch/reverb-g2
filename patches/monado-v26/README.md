@@ -20,6 +20,9 @@ One change hides the authors that the per-patch series names in its headers. Not
 The patch message carries a `Co-authored-by` line for the first two. AI coding assistants co-wrote most of the series; each patch of the per-patch series names the ones used. The rest of
 the people and projects this rests on are in [`CREDITS.md`](../../CREDITS.md).
 
+Against the per-patch series, `0001` changes eight texts and no behaviour: four quotes of the wearer in comments are now in English, a comment no longer names a path in a home folder, and two log
+lines and one title of the debug window no longer say that the controller position is "telemetry only" or that the factory IMU rotation is "never applied", which the code contradicts.
+
 ## How to use it
 
 ```bash
