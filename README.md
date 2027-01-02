@@ -95,8 +95,8 @@ and this project produced four confidently wrong conclusions that were all reach
   stood still in about one frame of three; a candidate fix is not worn yet and not published ([`docs/160`](docs/160-this-stack-and-oasis-measured.md)).
 - **Pairing a new controller to the headset radio** still needs Oasis on Windows. Bonding to a
   host Bluetooth adapter works on Linux (`docs/136`, `docs/03`).
-- **Monado pin:** the series stays on `735e29e4e`. Upstream moved, and bumping the pin needs a
-  rebase of the whole series. Upstream MR status is in `docs/18`.
+- **Monado pin:** the series stays on `735e29e4e`. Monado 26.0.0 is out, and the whole series, carried to it as one change, is in
+  [`patches/monado-v26`](patches/monado-v26/README.md): worn one night in six titles (2027-01-02), not the recipe of `bootstrap-lab.sh` yet. Upstream MR status is in `docs/18`.
 - `applies-on-base.txt` shows that every series applies on its pinned base (Monado 77, Basalt
   21, xrizer 26, hello_xr player 26). Monado was last checked on 2027-01-01 and Basalt on 2026-12-27; xrizer and hello_xr, with their patches 0026,
   on 2026-12-31. The full build from scratch is older than those two patches: on 2026-12-27 the four were cloned from upstream

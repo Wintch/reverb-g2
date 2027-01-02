@@ -121,8 +121,9 @@ perfect. Share of the time with a position newer than 0.12 s by turn rate: at 12
 
 - **More camera exposure** (light on, right hand, stepped live): 1000 us 62 % tracked, 2000 us 60 %, 4000 us 12 %,
   6000 us 1 %, with 7, 18, 40 and 51 blobs per image. More exposure adds room light, not LEDs.
-- **LED pulse level** (`WMR_CONTROLLER_LED_INTENSITY`). The number is inverse: 60 is bright, 200 and more are dim
-  (solvable 32 % at 200, 14 % at 399, right hand). Level 60, better than the power-on level in an earlier test, was worse
+- **LED pulse level** (`WMR_CONTROLLER_LED_INTENSITY`). The number was read as inverse, 60 bright and 200 and more dim, because tracking fell as it rose
+  (solvable 32 % at 200, 14 % at 399, right hand). **That reading is in doubt since 2027-01-02:** in the same worn sweep the blobs grow with the number (median of all blobs 10, 13 and 17 px at 60, 200 and 399),
+  so the higher numbers probably give more light and lose to a size limit of the tracker ([161](161-monado-26-and-the-blob-size-limit.md)). Level 60, better than the power-on level in an earlier test, was worse
   worn in a game: losses per 10 s at 35-50 cm went from 4.1 to 8.3 (left) and 3.9 to 7.0 (right), plus 25 s with neither
   hand solvable (cause not proven). The controller keeps the last level until it is power-cycled.
 - **`U_PACING_APP_EXCLUDE_SLOT_WAIT=1`**: late frames unchanged (about 64 %). `U_PACING_APP_PIPELINED=true` on top:

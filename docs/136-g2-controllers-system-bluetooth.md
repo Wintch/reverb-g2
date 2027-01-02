@@ -107,7 +107,7 @@ Joys on the host adapter, Steam title via xrizer, worn.
 
 ## LED brightness over system BT (2026-10-03, patch 0112)
 
-**The level number is inverse: 60 is bright, 200 and more are dim.** Leave the power-on level; a worn test of 60 was worse
+**The level number was read as inverse: 60 bright, 200 and more dim** (in doubt since 2027-01-02: the blobs grow with the number, see [161](161-monado-26-and-the-blob-size-limit.md)). Leave the power-on level; a worn test of 60 was worse
 ([docs/03](03-controllers.md#tried-and-dropped)). In the table below, arm B and the left hand of arm C were therefore in the dim range (200
 and more).
 

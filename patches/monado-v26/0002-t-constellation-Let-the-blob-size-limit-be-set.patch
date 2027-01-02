@@ -1,0 +1,61 @@
+From 489b0f16602754cdd907379f8d98a986232a04ba Mon Sep 17 00:00:00 2001
+From: brunduk <7455947+Wintch@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 06:16:29 -0300
+Subject: [PATCH 2/2] t/constellation: Let the blob size limit be set
+
+A blob wider or taller than 4 times the projected LED radius is never matched
+to an LED. Brighter controller LEDs give bigger blobs (about 10 px at LED
+level 60, against a limit of 7 px at 45 cm), so the tracker threw them away.
+CONSTELLATION_BLOB_SIZE_LIMIT sets the factor; the default stays 4.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ src/xrt/tracking/constellation/pose_metrics.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/tracking/constellation/pose_metrics.c b/src/xrt/tracking/constellation/pose_metrics.c
+index f2bef9aab..06bd7a063 100644
+--- a/src/xrt/tracking/constellation/pose_metrics.c
++++ b/src/xrt/tracking/constellation/pose_metrics.c
+@@ -12,6 +12,7 @@
+ #include "math/m_api.h"
+ #include "math/m_vec3.h"
+ 
++#include "util/u_debug.h"
+ #include "util/u_logging.h"
+ 
+ #include "tracking/t_camera_models.h"
+@@ -33,6 +34,9 @@
+ #define LOG_SPEW(...)
+ #endif
+ 
++//! Factor of the projected LED radius above which a blob is not matched to an LED, where that check is on.
++DEBUG_GET_ONCE_FLOAT_OPTION(constellation_blob_size_limit, "CONSTELLATION_BLOB_SIZE_LIMIT", 4.0f)
++
+ // Rate limited diagnostics for the trusted yaw check. Plain statics: several processing threads call in here and a
+ // slightly wrong tally does not matter.
+ static uint64_t trusted_yaw_reject_count = 0;
+@@ -58,6 +62,7 @@ find_best_matching_led(struct pose_metrics_visible_led_info *led_points,
+ 	int best_led_index = -1;
+ 	double best_sqerror = 1e20;
+ 	int leds_within_range = 0;
++	const double blob_size_limit = debug_get_float_option_constellation_blob_size_limit();
+ 
+ 	for (int i = 0; i < num_leds; i++) {
+ 		struct pose_metrics_visible_led_info *led_info = led_points + i;
+@@ -73,8 +78,10 @@ find_best_matching_led(struct pose_metrics_visible_led_info *led_points,
+ 		//! @todo This check causes issues on realsense due to lens blur at high distance,
+ 		//        so it is only on for the models which ask for it, until we have a better metric for
+ 		//        "blob too big".
+-		if (reject_oversized_blobs && (blob->size.x > led_info->led_radius_px_undistorted * 4 ||
+-		                               blob->size.y > led_info->led_radius_px_undistorted * 4)) {
++		// The factor was a fixed 4. Brighter LEDs give bigger blobs (about 10 px at LED level 60,
++		// against a limit of 7 px at 45 cm), so it can be loosened: CONSTELLATION_BLOB_SIZE_LIMIT.
++		const double size_limit = led_info->led_radius_px_undistorted * blob_size_limit;
++		if (reject_oversized_blobs && (blob->size.x > size_limit || blob->size.y > size_limit)) {
+ 			continue;
+ 		}
+ 
+-- 
+2.47.3
+

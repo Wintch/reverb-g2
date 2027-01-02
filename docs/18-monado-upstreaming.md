@@ -197,15 +197,17 @@ devices default to off or preserve upstream behaviour.
 
 ## Status 2027-01-02: our work on Monado 26.0.0, worn
 
-Nothing posted upstream. Not published here yet either: it exists as a merge, and the series in `patches/monado` still applies to `735e29e4e`. The pin stays until the merge is cut into patches.
+Nothing posted upstream. Published here as two patches on `v26.0.0`, [`patches/monado-v26`](../patches/monado-v26/README.md): the whole series as one change, and the new blob size limit
+([161](161-monado-26-and-the-blob-size-limit.md)). The per-patch series in `patches/monado` still applies to `735e29e4e`, and `bootstrap-lab.sh` still pins it, until the move is finished.
 
 - **What was done:** the 160 commits of this project (the published series and the controller tracking) merged onto `v26.0.0` (`bd5168b59`), with our controller tracking ported onto the
-  constellation tracker that 26.0.0 brings. The build passes its 50 tests. The recording layout of the tracker changed in 26.0.0, so old recordings need a converter before a replay.
+  constellation tracker that 26.0.0 brings. The published patches build and pass their 48 tests. The recording layout of the tracker changed in 26.0.0, so old recordings need a converter before a replay.
 - **Worn, 2027-01-02, three sessions:** SUPERHOT VR, Propagation VR, Blast the Past, I Expect You To Die, Interkosmos and Star Wars: Droid Repair Bay all ran, changing between loaded titles
-  with a controller button (14 to 52 ms for the order). With everything loaded and no recording, 89.6 frames per second; with a title loading behind or the screen recorder on, 60 to 86.
+  with a controller button (10 to 52 ms for the order). With everything loaded and no recording, 89.6 frames per second; with a title loading behind or the screen recorder on, 60 to 86.
 - **Against the old base, blind:** three rounds of 45 s in SUPERHOT VR; the wearer found them very similar. Hands with a tracked position: 97/94 % on the old base, 71/93 % and 83/92 % on 26.0.0,
   with fewer jumps on 26.0.0. Too few rounds to name a winner.
-- **Found on the way:** both controllers failed to register in every start with the Bluetooth adapter plugged straight into the PC; on a short USB extension they registered in every start of that night.
+- **Found on the way:** five starts failed to register the controllers, all of them with the Bluetooth adapter plugged straight into the PC (other starts that way did register them); once it was back on a short USB
+  extension, every later start of that night registered both.
 
 ## Status 2027-01-01: Monado 26.0.0, and what hare_ware found about the controller lights
 

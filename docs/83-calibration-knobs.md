@@ -45,7 +45,7 @@ Options marked (6DoF series) need `patches/monado/controllers-6dof/` and are not
 | `WMR_CONSTELLATION_YAW_PRIOR_DEG` | wmr_controller_base.c | 0.0 | Second, independent yaw-reject gate | Yes, jack-in default 60 |
 | `WMR_CONTROLLER_GRAVITY_PULL` | wmr_controller_base.c | 0 (off) | Gain of the tilt correction applied while the controller moves | (6DoF series) 1 in the 6DoF controller settings |
 | `WMR_CONTROLLER_CALIBRATION_LOG` | wmr_controller_base.c | false | Log the controller's IMU and output orientation | (6DoF series) measurement only |
-| `WMR_CONTROLLER_LED_INTENSITY` (+ `_LEFT` / `_RIGHT`) | wmr_controller_base.c | 0 (leave the power-on level) | LED pulse level, inverse: higher is dimmer | (6DoF series) leave unset |
+| `WMR_CONTROLLER_LED_INTENSITY` (+ `_LEFT` / `_RIGHT`) | wmr_controller_base.c | 0 (leave the power-on level) | LED pulse level; read as inverse (higher is dimmer), in doubt since 2027-01-02, see docs/161 | (6DoF series) leave unset |
 | `WMR_CAM_TS_MID_EXPOSURE` | wmr_camera.c | false | Stamp camera frames at mid-exposure | Yes in the 6DoF controller settings; `jack-in-wayland.sh` does not set it |
 
 ## 1b. View, origin and calibration tools

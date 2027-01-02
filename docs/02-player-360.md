@@ -225,7 +225,7 @@ head-locked`).
 
 | Variable | Effect |
 |---|---|
-| `HELLO_XR_PHOTO360=/path.jpg` | equirectangular photo (JPG/PNG) |
+| `HELLO_XR_PHOTO360=/path.jpg` | equirectangular photo (JPG/PNG). `scripts/room360.py OUT.jpg [SEED]` draws one, different for every seed (sky, hills, a floor grid): worn on 2027-01-02 as the room to wait in between games. It is a flat picture, so nothing moves when you lean |
 | `HELLO_XR_VIDEO360=/path` | video OR directory (playlist); H.264/HEVC/AV1/VP9 |
 | `HELLO_XR_PROJECTION=360\|180\|flat` | forces the projection |
 | `HELLO_XR_STEREO=mono\|sbs\|tb` | forces the stereo packing |

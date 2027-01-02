@@ -6,7 +6,7 @@ camera exposure and LED intensity on our tracker. hare_ware's branch was not bui
 [135](135-hare-ware-new-constellation-branch-first-test.md).
 
 **Later worn measurements ([docs/03](03-controllers.md#tried-and-dropped)) change how to read this.** The LED level number
-is inverse (60 bright, 200 and more dim), so "intensity 200" below is a dim drive, not a strong one. The settings in use
+is inverse (60 bright, 200 and more dim; that reading is in doubt since 2027-01-02, see [161](161-monado-26-and-the-blob-size-limit.md)), so "intensity 200" below is a dim drive, not a strong one. The settings in use
 are exposure 2000 us and the power-on LED level. Why A3 (no command) found nothing while A4 did is not explained.
 
 ## Caveats, stated up front

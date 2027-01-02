@@ -1,12 +1,13 @@
 # Credits
 
 **Purpose:** name what this project uses and whose work it rests on. **For:** users, the authors named here and anyone reusing
-the code. **Status:** state of 2026-12-30; a missing or wrong entry gets fixed through an
+the code. **Status:** state of 2027-01-02; a missing or wrong entry gets fixed through an
 [issue](https://github.com/Wintch/reverb-g2/issues).
 
 Scripts and docs here are under the MIT [LICENSE](LICENSE), except the Basalt configuration files and the Hyprland diff in
 `scripts/`, which follow those projects' licences ([`LICENSES/`](LICENSES/), which also holds the texts for Monado (BSL-1.0), xrizer (GPL-3.0) and hello_xr (Apache-2.0)). Each patch under `patches/` is under the licence of the project it
-patches; authors are in the patch headers. Third-party material inside patches and configs keeps its own terms. Being named
+patches; authors are in the patch headers. `patches/monado-v26/0001` is the whole Monado series as one change: its message and the
+[README](patches/monado-v26/README.md) beside it name whose work it carries. Third-party material inside patches and configs keeps its own terms. Being named
 here does not imply endorsement or any connection with this project. Upstream contributor lists:
 [`web/index.html`](web/index.html).
 
@@ -14,11 +15,11 @@ here does not imply endorsement or any connection with this project. Upstream co
 
 | Project | Authors | Licence | What we use | Ours or carried |
 |---|---|---|---|---|
-| [Monado](https://gitlab.freedesktop.org/monado/monado) | Collabora and contributors; WMR driver by Jan Schmidt, Nima01, Jakob Bornecrantz, Mateo de Mayo, Rylie Pavlik, Christoph Haag, Moshi Turner and others | BSL-1.0 | OpenXR runtime, `wmr` driver | [`patches/monado/`](patches/monado/README.md). 0095 folds in upstream commits by Mateo de Mayo and Christoph Haag |
-| [Monado constellation tracker](https://gitlab.freedesktop.org/monado/monado/-/tree/main/src/xrt/tracking/constellation) | Beyley Cardellio, Jan Schmidt and Philipp Zabel (file headers), with Christoph Haag | BSL-1.0 | controller LED tracking | wired to the G2 and modified in `patches/monado/` |
-| [thaytan/monado](https://gitlab.freedesktop.org/thaytan/monado), `dev-constellation-controller-tracking` | Jan Schmidt | BSL-1.0 | the idea for WMR, the LED packet function, camera slot reference | `controllers-6dof/0108` ports the function; 0015, 0016 |
-| [Project-VR](https://github.com/AshishKumar4/Project-VR) | Ashish Kumar Singh | patches: those of the patched projects (its README) | NVIDIA 90 Hz groundwork, DRM lease, frame interval | `patches/nvidia/0001-0003` (0002 modified here), `patches/monado/0018` |
-| [pingpongcat/reverb-g2](https://github.com/pingpongcat/reverb-g2) | Marcin Zając | patch: BSL-1.0 (Monado) | controller prediction, tracker prior velocity, IMU bridge | `patches/monado/controllers-6dof/0122-0124`, their work |
+| [Monado](https://gitlab.freedesktop.org/monado/monado) | Collabora and contributors; WMR driver by Jan Schmidt, Nima01, Jakob Bornecrantz, Mateo de Mayo, Rylie Pavlik, Christoph Haag, Moshi Turner and others | BSL-1.0 | OpenXR runtime, `wmr` driver | [`patches/monado/`](patches/monado/README.md). 0095 folds in upstream commits by Mateo de Mayo and Christoph Haag; the same series on 26.0.0 as one change, [`patches/monado-v26`](patches/monado-v26/README.md) |
+| [Monado constellation tracker](https://gitlab.freedesktop.org/monado/monado/-/tree/main/src/xrt/tracking/constellation) | Beyley Cardellio, Jan Schmidt and Philipp Zabel (file headers), with Christoph Haag | BSL-1.0 | controller LED tracking | wired to the G2 and modified in `patches/monado/`; on the tracker of 26.0.0, in `patches/monado-v26/` |
+| [thaytan/monado](https://gitlab.freedesktop.org/thaytan/monado), `dev-constellation-controller-tracking` | Jan Schmidt | BSL-1.0 | the idea for WMR, the LED packet function, camera slot reference | `controllers-6dof/0108` ports the function; 0015, 0016; the ported function is in `patches/monado-v26/0001` too |
+| [Project-VR](https://github.com/AshishKumar4/Project-VR) | Ashish Kumar Singh | patches: those of the patched projects (its README) | NVIDIA 90 Hz groundwork, DRM lease, frame interval | `patches/nvidia/0001-0003` (0002 modified here), `patches/monado/0018`; 0018 is inside `patches/monado-v26/0001` too |
+| [pingpongcat/reverb-g2](https://github.com/pingpongcat/reverb-g2) | Marcin Zając | patch: BSL-1.0 (Monado) | controller prediction, tracker prior velocity, IMU bridge | `patches/monado/controllers-6dof/0122-0124`, their work; all three are inside `patches/monado-v26/0001` too |
 | [Basalt, Monado fork](https://gitlab.freedesktop.org/mateosss/basalt) of [Basalt](https://gitlab.com/VladyslavUsenko/basalt) | Vladyslav Usenko, Nikolaus Demmel; fork by Mateo de Mayo | BSD-3-Clause ([text](LICENSES/basalt.txt)) | SLAM head tracking; `scripts/basalt-g2-config*.json` and `scripts/basalt-variants/` are configurations for it | [`patches/basalt/`](patches/basalt/README.md) |
 | [xrizer](https://github.com/Supreeeme/xrizer) | Supreeeme and contributors | GPL-3.0 | OpenVR on OpenXR | [`patches/xrizer/`](patches/xrizer/README.md) |
 | [OpenVR SDK](https://github.com/ValveSoftware/openvr) header 0.9.18 | Valve Corporation | BSD-3-Clause ([text](LICENSES/openvr.txt)) | generated API header | carried whole inside `patches/xrizer/0023` |
@@ -50,9 +51,9 @@ Many patches carry `Co-Authored-By` lines naming AI coding assistants; they are 
 
 | Who | What they contributed | Where |
 |---|---|---|
-| Jan Schmidt (thaytan) | wrote WMR driver code that several of our first fixes correct; the LED and timesync command; [wmr-utilities](https://gitlab.freedesktop.org/thaytan/wmr-utilities), the reference for controller pairing | [21](docs/21-project-retrospective.md), [126](docs/126-constellation-blob-ownership.md), [03](docs/03-controllers.md) |
-| Ashish Kumar Singh | the original G2 work on NVIDIA | patches `nvidia/0001-0003`, `monado/0018`, [04](docs/04-lab-90hz.md) |
-| Marcin Zając (pingpongcat) | controller motion prediction and IMU bridge | patches `controllers-6dof/0122-0124` |
+| Jan Schmidt (thaytan) | wrote WMR driver code that several of our first fixes correct; the LED and timesync command; [wmr-utilities](https://gitlab.freedesktop.org/thaytan/wmr-utilities), the reference for controller pairing | [21](docs/21-project-retrospective.md), [126](docs/126-constellation-blob-ownership.md), [03](docs/03-controllers.md); the ported command is in `patches/monado-v26/0001` |
+| Ashish Kumar Singh | the original G2 work on NVIDIA | patches `nvidia/0001-0003`, `monado/0018`, [04](docs/04-lab-90hz.md), `monado-v26/0001` |
+| Marcin Zając (pingpongcat) | controller motion prediction and IMU bridge | patches `controllers-6dof/0122-0124`, `monado-v26/0001` |
 | [Faulto](https://github.com/Faulto/reverb-g2-linux) | a community fork whose review led to two divergence guards and forwarding head angular velocity, reimplemented here | [85](docs/85-faulto-patch-review-and-two-divergence-guards.md), patches `monado/0098`, `0099` |
 | [hare_ware](https://gitlab.freedesktop.org/hare_ware/monado) | a new constellation tracking branch that we built and tested; our exposure and LED runs were reported on their tracker | [129](docs/129-phase-a-exposure-led-ab-2026-09-23.md), [135](docs/135-hare-ware-new-constellation-branch-first-test.md), [143](docs/143-hare-ware-clock-fix-desk-ab.md) |
 | NVIDIA developer forum reporters; `abchauhan` (NVIDIA) | the [60 Hz bug report](https://forums.developer.nvidia.com/t/reverb-g2-unable-to-drive-more-than-60hz-mode-on-nvidia/337744); reproduction and NVIDIA bug 5923212 | [19](docs/19-nvidia-bug-5923212-followup.md) |
